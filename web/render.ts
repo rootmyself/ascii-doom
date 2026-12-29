@@ -14,10 +14,14 @@ const pageBackground = '#050705'
 const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 
 // Colour strips hold 33 glyph tiles each. At 1440px DPR2 the measured peak
-// working set is about 165 strips (4.1 MB) at 240×75 and 118 strips (1.7 MB) at
-// 320×100; turning through 160 frames touches 266/167 strips (6.6/2.5 MB).
-// 16 MiB holds 672 strips at 240×75 DPR2 and 1149 at 320×100, over 2× the
-// whole-turn working set, so a frame does not thrash while memory stays bounded.
+// working set is about 165 strips (4.1 MB) at 240×75, 118 strips (1.7 MB) at
+// 320×100, 181 strips (1.8 MB) at 320×150 and 61 strips (0.45 MB) at 320×200;
+// turning through 160 frames touches 266/167 strips (6.6/2.5 MB), and a
+// 130-frame heavy turn touches 308/114 strips (3.1/0.84 MB) at 320×150/320×200.
+// 16 MiB holds 672 strips at 240×75 DPR2, 1149 at 320×100, 1650 at 320×150 and
+// 2269 at 320×200, over 2× the whole-turn working set, so a frame does not
+// thrash while memory stays bounded. The slow frames in profiling rebuilt no
+// strips, so cache misses were not the p95 cause.
 export const stripBudget = 16 * 1024 * 1024
 
 function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
@@ -127,8 +131,242 @@ export class StripCache<T> {
   }
 }
 
+type PixelStrip = { width: number, height: number, pixels: Uint32Array }
+
+// Store tiles one after another so a tile's w×h pixels are contiguous.
+function pixelStrip(strip: HTMLCanvasElement, w: number, h: number): PixelStrip {
+  const pen = strip.getContext('2d')!
+  const raw = new Uint32Array(pen.getImageData(0, 0, strip.width, strip.height).data.buffer)
+  const count = strip.width / w
+  const pixels = new Uint32Array(raw.length)
+  for (let tile = 0; tile < count; tile++) {
+    for (let y = 0; y < h; y++) {
+      const from = y * strip.width + tile * w
+      const to = (tile * h + y) * w
+      for (let x = 0; x < w; x++) pixels[to + x] = raw[from + x]
+    }
+  }
+  return { width: strip.width, height: h, pixels }
+}
+
+// drawImage with smoothing off picks one source pixel per destination pixel,
+// but its tie-breaking depends on the cell position, column width and source
+// tile offset. Ask the browser once at resize how it maps each axis, then
+// replay those mappings from prebuilt tile pixels every frame.
+function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Array, w: number, h: number, width: number, height: number) {
+  const widths: number[] = []
+  const widthClass = new Uint8Array(columns)
+  for (let col = 0; col < columns; col++) {
+    const dw = xs[col + 1] - xs[col]
+    let at = widths.indexOf(dw)
+    if (at < 0) { at = widths.push(dw) - 1 }
+    widthClass[col] = at
+  }
+
+  const test = document.createElement('canvas')
+  test.width = w
+  test.height = h
+  const tpen = test.getContext('2d')!
+  const image = tpen.createImageData(w, h)
+  const words = new Uint32Array(image.data.buffer)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) words[y * w + x] = (0xff000000 | (y << 12) | x) >>> 0
+  tpen.putImageData(image, 0, 0)
+
+  // Vertical mapping is independent of the source tile offset; one probe per
+  // row and destination cell width covers every column.
+  const rowMaps = new Uint16Array(rows * widths.length * h)
+  const down = document.createElement('canvas')
+  down.width = w
+  down.height = height
+  const dpen = down.getContext('2d')!
+  dpen.imageSmoothingEnabled = false
+  for (let row = 0; row < rows; row++) {
+    const y = ys[row], dh = ys[row + 1] - y
+    if (dh <= 0) continue
+    for (let wi = 0; wi < widths.length; wi++) {
+      const dw = widths[wi]
+      if (dw <= 0) continue
+      dpen.drawImage(test, 0, 0, w, h, 0, y, dw, dh)
+      const out = new Uint32Array(dpen.getImageData(0, y, dw, dh).data.buffer)
+      const base = (row * widths.length + wi) * h
+      for (let yy = 0; yy < dh; yy++) rowMaps[base + yy] = (out[yy * dw] >> 12) & 4095
+    }
+  }
+
+  // Horizontal mapping also depends on the source tile offset within the
+  // strip, so probe each tile slot once across all columns and rows.
+  const slots = Math.max(glyphTiles.length, letterTiles.length)
+  const across = document.createElement('canvas')
+  across.width = w * slots
+  across.height = h
+  const apen = across.getContext('2d')!
+  const aimg = apen.createImageData(w * slots, h)
+  const awords = new Uint32Array(aimg.data.buffer)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w * slots; x++) awords[y * w * slots + x] = (0xff000000 | (x % w)) >>> 0
+  apen.putImageData(aimg, 0, 0)
+
+  const colMaps = new Uint16Array(slots * width)
+  const probe = document.createElement('canvas')
+  probe.width = width
+  probe.height = h
+  const ppen = probe.getContext('2d')!
+  ppen.imageSmoothingEnabled = false
+  for (let slot = 0; slot < slots; slot++) {
+    for (let col = 0; col < columns; col++) {
+      const x = xs[col], dw = xs[col + 1] - x
+      if (dw > 0) ppen.drawImage(across, slot * w, 0, w, h, x, 0, dw, h)
+    }
+    const out = new Uint32Array(ppen.getImageData(0, 0, width, 1).data.buffer)
+    const base = slot * width
+    for (let x = 0; x < width; x++) colMaps[base + x] = out[x] & 4095
+  }
+  probe.width = 0
+  probe.height = 0
+  return { colMaps, rowMaps, widthClass, widthCount: widths.length }
+}
+
+function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, columns: number, rows: number, budget: number) {
+  const compose = composer(columns, rows)
+  const sampleColour = colourSampler(columns, rows)
+  const shown = new Uint8Array(columns * rows)
+  const shownColour = new Uint32Array(columns * rows)
+  const xs = new Int32Array(columns + 1)
+  const ys = new Int32Array(rows + 1)
+  const strips = new StripCache<PixelStrip>(budget, strip => strip.width * strip.height * 4)
+  let maskStrip: HTMLCanvasElement | undefined
+  let letterStrip: PixelStrip | undefined
+  let frameData: ImageData | undefined
+  let frame32: Uint32Array | undefined
+  let colMaps = new Uint16Array(0)
+  let rowMaps = new Uint16Array(0)
+  let widthClass = new Uint8Array(columns)
+  let widthCount = 1
+  let ready = false
+  let w = 1, h = 1
+
+  function stripFor(colour: number) {
+    const cached = strips.get(colour)
+    if (cached) return cached
+    const r = colour >> 16 & 255, g = colour >> 8 & 255, b = colour & 255
+    const created = pixelStrip(tintStrip(maskStrip!, w, h, `rgb(${r},${g},${b})`), w, h)
+    strips.set(colour, created)
+    return created
+  }
+
+  return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
+    const box = canvas.getBoundingClientRect()
+    const width = Math.round(box.width * devicePixelRatio)
+    const height = Math.round(box.height * devicePixelRatio)
+    w = Math.ceil(width / columns)
+    h = Math.ceil(height / rows)
+    if (!width || !height) return
+    for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
+    for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
+    if (!ready || width !== canvas.width || height !== canvas.height) {
+      canvas.width = width
+      canvas.height = height
+      strips.clear()
+      maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
+      letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h)
+      const maps = sampleMaps(columns, rows, xs, ys, w, h, width, height)
+      colMaps = maps.colMaps
+      rowMaps = maps.rowMaps
+      widthClass = maps.widthClass
+      widthCount = maps.widthCount
+      frameData = ctx.createImageData(width, height)
+      frame32 = new Uint32Array(frameData.data.buffer)
+      shown.fill(0)
+      shownColour.fill(0)
+      ready = true
+    }
+    const cells = compose(frame, palette, marks)
+    const rgb = sampleColour(frame, palette)
+    const pixels = frame32!
+    const image = frameData!
+    const tileSize = w * h
+    let dirtyLeft = width, dirtyTop = height, dirtyRight = 0, dirtyBottom = 0
+    for (let row = 0; row < rows; row++) {
+      const y = ys[row], bottom = ys[row + 1], dh = bottom - y
+      for (let col = 0; col < columns; col++) {
+        const i = row * columns + col
+        const tile = cells[i]
+        const letter = tile !== 0 && isLetterTile[tile] === 1
+        let colour = 0
+        if (tile && !letter) {
+          const at = i * 3
+          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at+1]] << 8) | quantised[rgb[at+2]]
+        }
+        if (tile === shown[i] && colour === shownColour[i]) continue
+        const x = xs[col], right = xs[col + 1], dw = right - x
+        if (!tile) {
+          if (shown[i]) {
+            for (let yy = y; yy < bottom; yy++) {
+              const at = yy * width + x
+              pixels.fill(0, at, at + dw)
+            }
+            if (x < dirtyLeft) dirtyLeft = x
+            if (y < dirtyTop) dirtyTop = y
+            if (right > dirtyRight) dirtyRight = right
+            if (bottom > dirtyBottom) dirtyBottom = bottom
+          }
+          shown[i] = 0
+          shownColour[i] = 0
+          continue
+        }
+        shown[i] = tile
+        shownColour[i] = colour
+        if (dw <= 0 || dh <= 0) continue
+        const slot = letter ? tile - letterStart : tile
+        const src = (letter ? letterStrip! : stripFor(colour)).pixels
+        const base = slot * tileSize
+        const colBase = slot * width
+        const rowBase = (row * widthCount + widthClass[col]) * h
+        if (dw === w && dh === h) {
+          for (let yy = 0; yy < dh; yy++) {
+            const from = base + yy * w
+            const to = (y + yy) * width + x
+            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + xx]
+          }
+        } else if (dw === w) {
+          for (let yy = 0; yy < dh; yy++) {
+            const from = base + rowMaps[rowBase + yy] * w
+            const to = (y + yy) * width + x
+            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + xx]
+          }
+        } else if (dh === h) {
+          for (let yy = 0; yy < dh; yy++) {
+            const from = base + yy * w
+            const to = (y + yy) * width + x
+            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + colMaps[colBase + x + xx]]
+          }
+        } else {
+          for (let yy = 0; yy < dh; yy++) {
+            const from = base + rowMaps[rowBase + yy] * w
+            const to = (y + yy) * width + x
+            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + colMaps[colBase + x + xx]]
+          }
+        }
+        if (x < dirtyLeft) dirtyLeft = x
+        if (y < dirtyTop) dirtyTop = y
+        if (right > dirtyRight) dirtyRight = right
+        if (bottom > dirtyBottom) dirtyBottom = bottom
+      }
+    }
+    if (dirtyRight > dirtyLeft && dirtyBottom > dirtyTop)
+      ctx.putImageData(image, 0, 0, dirtyLeft, dirtyTop, dirtyRight - dirtyLeft, dirtyBottom - dirtyTop)
+  }
+}
+
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
   const ctx = canvas.getContext('2d')!
+  if (original && typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function' && typeof ctx.getImageData === 'function')
+    return pixelRenderer(canvas, ctx, columns, rows, budget)
+  return canvasRenderer(canvas, ctx, columns, rows, hue, original, budget)
+}
+
+function canvasRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, columns: number, rows: number, hue: string, original: boolean, budget: number) {
   const clearRect = ctx.clearRect.bind(ctx)
   const drawImage = ctx.drawImage.bind(ctx)
   const compose = composer(columns, rows)
