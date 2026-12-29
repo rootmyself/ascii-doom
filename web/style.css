@@ -16,7 +16,7 @@ button, label { font: inherit; color: inherit; background: none; border: 1px sol
 button:hover, label:hover { background: var(--ink); color: #050705; }
 :focus-visible, label:focus-within { outline: 2px dashed var(--ink); outline-offset: 3px; }
 main { container-type: size; display: grid; place-items: center; }
-canvas { width: min(100cqw, 133.333333cqh); height: min(75cqw, 100cqh); cursor: crosshair; }
+canvas { position: relative; width: min(100cqw, 133.333333cqh); height: min(75cqw, 100cqh); cursor: crosshair; }
 section { position: absolute; max-width: min(90%, 40em); text-align: center; overflow-wrap: anywhere; }
 footer { border-top: 1px solid; color: color-mix(in srgb, var(--ink) 72%, transparent); text-align: center; word-break: keep-all; }
 b { color: var(--ink); font-weight: normal; white-space: nowrap; }

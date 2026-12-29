@@ -127,6 +127,43 @@ export class StripCache<T> {
   }
 }
 
+function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
+  const maxW = Math.floor(availableW / columns)
+  const maxH = Math.floor(availableH / rows)
+  if (!maxW || !maxH) {
+    const scale = Math.min(availableW / 4, availableH / 3)
+    return { width: Math.round(4 * scale), height: Math.round(3 * scale) }
+  }
+
+  // 허용 범위의 최대 높이는 너비와 함께 줄어들므로 가장 넓은 유효 너비에서 끝낸다.
+  let best = { width: 0, height: 0 }
+  let bestError = Infinity
+  for (let w = maxW; w >= 1; w--) {
+    const width = columns * w
+    for (let h = maxH; h >= 1; h--) {
+      const height = rows * h
+      const error = Math.abs(3 * width - 4 * height) / (4 * height)
+      if (error <= .05) return { width, height }
+      if (error < bestError || (error === bestError && width * height > best.width * best.height)) {
+        best = { width, height }
+        bestError = error
+      }
+      if (3 * width > 4 * height) break
+    }
+  }
+  return best
+}
+
+function alignedAxis(origin: number, length: number, dpr: number) {
+  const start = Math.ceil(origin * dpr)
+  const available = Math.max(0, Math.floor((origin + length) * dpr) - start)
+  const centre = (origin + length / 2) * dpr
+  return {
+    available,
+    offset: (size: number) => (start + Math.round((available - size) / 2) + size / 2 - centre) / dpr,
+  }
+}
+
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
   const ctx = canvas.getContext('2d')!
   const clearRect = ctx.clearRect.bind(ctx)
@@ -142,8 +179,9 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
   let strip: HTMLCanvasElement | undefined
   let letterStrip: HTMLCanvasElement | undefined
   let maskStrip: HTMLCanvasElement | undefined
-  let ready = false
   let w = 1, h = 1
+  let previousBox: DOMRect | undefined
+  let previousDpr = 0
 
   function stripFor(colour: number) {
     const cached = strips.get(colour)
@@ -156,32 +194,45 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
   }
 
   return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
-    const box = canvas.getBoundingClientRect()
-    const width = Math.round(box.width * devicePixelRatio)
-    const height = Math.round(box.height * devicePixelRatio)
-    w = Math.ceil(width / columns)
-    h = Math.ceil(height / rows)
-    if (!width || !height) return
-    if (!ready || width !== canvas.width || height !== canvas.height) {
-      canvas.width = width
-      canvas.height = height
-      if (original) {
-        strips.clear()
-        maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
-        letterStrip = paintStrip(letterTiles, w, h, '#000', true)
-      } else {
-        strip = paintStrip(tiles, w, h, hue, false, pageBackground)
+    const box = canvas.parentElement!.getBoundingClientRect()
+    const dpr = devicePixelRatio
+    if (!previousBox || dpr !== previousDpr || box.width !== previousBox.width ||
+        box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
+      const x = alignedAxis(box.left, box.width, dpr)
+      const y = alignedAxis(box.top, box.height, dpr)
+      const { width, height } = pictureSize(x.available, y.available, columns, rows)
+      canvas.style.width = `${width / dpr}px`
+      canvas.style.height = `${height / dpr}px`
+      canvas.style.left = `${x.offset(width)}px`
+      canvas.style.top = `${y.offset(height)}px`
+      w = Math.ceil(width / columns)
+      h = Math.ceil(height / rows)
+      if (!width || !height) {
+        previousBox = undefined
+        return
       }
-      for (let i = 0; i < letterStart; i++) sourceX[i] = i * w
-      for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (original ? i - letterStart : i) * w
-      ctx.imageSmoothingEnabled = false
-      clearRect(0, 0, width, height)
-      shown.fill(0)
-      shownColour.fill(0)
-      ready = true
+      if (!previousBox || width !== canvas.width || height !== canvas.height) {
+        canvas.width = width
+        canvas.height = height
+        if (original) {
+          strips.clear()
+          maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
+          letterStrip = paintStrip(letterTiles, w, h, '#000', true)
+        } else {
+          strip = paintStrip(tiles, w, h, hue, false, pageBackground)
+        }
+        for (let i = 0; i < letterStart; i++) sourceX[i] = i * w
+        for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (original ? i - letterStart : i) * w
+        ctx.imageSmoothingEnabled = false
+        clearRect(0, 0, width, height)
+        shown.fill(0)
+        shownColour.fill(0)
+        for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
+        for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
+      }
+      previousBox = box
+      previousDpr = dpr
     }
-    for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
-    for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
     const cells = compose(frame, palette, marks)
     const rgb = original ? sampleColour!(frame, palette) : undefined
     let lastColour = -1

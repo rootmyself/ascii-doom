@@ -1,3 +1,4 @@
+import { grids } from '../web/session.ts'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderer, StripCache } from '../web/render.ts'
@@ -42,7 +43,8 @@ function fakeCanvas(view = { width: 0, height: 0 }) {
     },
   }
   return {
-    width: 0, height: 0, calls, view,
+    width: 0, height: 0, calls, view, style: {},
+    parentElement: { getBoundingClientRect: () => ({ left: 0, top: 0, ...view }) },
     getContext(type) { assert.equal(type, '2d'); return ctx },
     getBoundingClientRect() { return { width: this.view.width, height: this.view.height } },
   }
@@ -60,7 +62,7 @@ function fillCell(frame, value, col, row, columns = 80, rows = 25) {
 
 test('original letter strip uses fixed R/B/Y backgrounds and white B glyph', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 200 })
+  const canvas = fakeCanvas({ width: 320, height: 250 })
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   frame.fill(1)
@@ -85,7 +87,7 @@ test('original letter strip uses fixed R/B/Y backgrounds and white B glyph', () 
 
 test('size change clears and fully repaints the canvas', () => {
   created = []
-  const view = { width: 320, height: 200 }
+  const view = { width: 320, height: 250 }
   const canvas = fakeCanvas(view)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
@@ -102,12 +104,12 @@ test('size change clears and fully repaints the canvas', () => {
 
   const before = created.length
   view.width = 640
-  view.height = 400
+  view.height = 475
   canvas.calls.length = 0
   draw(frame, palette, marks)
   assert.equal(canvas.width, 640)
-  assert.equal(canvas.height, 400)
-  assert.ok(canvas.calls.some(call => call.op === 'clearRect' && call.w === 640 && call.h === 400))
+  assert.equal(canvas.height, 475)
+  assert.ok(canvas.calls.some(call => call.op === 'clearRect' && call.w === 640 && call.h === 475))
   assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, total)
   assert.ok(created.length > before)
   const rebuilt = created.slice(before)
@@ -117,7 +119,7 @@ test('size change clears and fully repaints the canvas', () => {
 
 test('monochrome path builds one hue strip and redraws only changed cells', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 200 })
+  const canvas = fakeCanvas({ width: 320, height: 250 })
   const draw = renderer(canvas, 80, 25, '#73ff91', false)
   const { frame, palette, marks } = blank()
   frame.fill(1)
@@ -130,7 +132,7 @@ test('monochrome path builds one hue strip and redraws only changed cells', () =
   assert.ok(texts.some(call => call.fillStyle === '#73ff91'))
   const draws = canvas.calls.filter(call => call.op === 'drawImage')
   assert.equal(draws.length, 80 * 25)
-  assert.ok(draws.every(call => call.image === strip && call.sw === 4 && call.sh === 8))
+  assert.ok(draws.every(call => call.image === strip && call.sw === 4 && call.sh === 10))
   canvas.calls.length = 0
   draw(frame, palette, marks)
   assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, 0)
@@ -211,7 +213,7 @@ test('drawImage letter source rects match the slots painted by each strip layout
   const w = 4
   for (const original of [false, true]) {
     created = []
-    const canvas = fakeCanvas({ width: 320, height: 200 })
+    const canvas = fakeCanvas({ width: 320, height: 250 })
     const hue = '#73ff91'
     const draw = renderer(canvas, 80, 25, hue, original)
     const { frame, palette, marks } = letterScene()
@@ -240,5 +242,94 @@ test('drawImage letter source rects match the slots painted by each strip layout
       assert.ok(strip.calls.some(c => c.op === 'fillRect' && c.x === slot * w && c.fillStyle === background))
     }
     assert.deepEqual([...seen].sort(), ['B', 'R', 'Y'])
+  }
+})
+
+test('every grid uses uniform integer tiles at the largest acceptable aspect fit', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  try {
+    for (const [width, height] of [[1906, 1430], [1440, 1080], [366, 292]]) {
+      const canvas = fakeCanvas({ width, height })
+      for (const dpr of [1, 2]) {
+        globalThis.devicePixelRatio = dpr
+        for (const [columns, rows] of grids) {
+          canvas.calls.length = 0
+          renderer(canvas, columns, rows, '#fff')(frame, palette, marks)
+          const draws = canvas.calls.filter(c => c.op === 'drawImage')
+          assert.equal(draws.length, columns * rows)
+          const w = canvas.width / columns, h = canvas.height / rows
+          assert.ok(draws.every(({ sx, sy, sw, sh, dx, dy, dw, dh }, i) =>
+            [sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isInteger) &&
+            sw === dw && sh === dh && dw === w && dh === h &&
+            dx === i % columns * w && dy === Math.floor(i / columns) * h))
+          assert.ok(canvas.width <= width * dpr && canvas.height <= height * dpr)
+          assert.equal(parseFloat(canvas.style.width) * dpr, canvas.width)
+          assert.equal(parseFloat(canvas.style.height) * dpr, canvas.height)
+          const error = (x, y) => Math.abs(3 * columns * x - 4 * rows * y) / (4 * rows * y)
+          for (let x = 1; x * columns <= width * dpr; x++) {
+            for (let y = 1; y * rows <= height * dpr; y++) {
+              if (error(x, y) <= .05) assert.ok(error(w, h) <= .05 && w * h >= x * y)
+              else if (error(w, h) > .05) assert.ok(error(w, h) < error(x, y) ||
+                (error(w, h) === error(x, y) && w * h >= x * y))
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    globalThis.devicePixelRatio = 1
+  }
+})
+
+test('shrinking below one pixel per cell keeps a scaled fit and growing restores integer cells', () => {
+  const view = { width: 1600, height: 1200 }
+  const canvas = fakeCanvas(view)
+  const draw = renderer(canvas, 320, 200, '#fff')
+  const { frame, palette, marks } = blank()
+  for (const [width, height, expectedW, expectedH] of [
+    [1600, 1200, 1600, 1200], [240, 300, 240, 180], [400, 150, 200, 150],
+    [960, 800, 960, 800], [1600, 1200, 1600, 1200],
+  ]) {
+    Object.assign(view, { width, height })
+    draw(frame, palette, marks)
+    assert.deepEqual([canvas.width, canvas.height], [expectedW, expectedH])
+    assert.ok(parseFloat(canvas.style.width) <= width && parseFloat(canvas.style.height) <= height)
+  }
+})
+
+test('fractional parent edges leave only whole device pixels for centring', () => {
+  const canvas = fakeCanvas({ left: .25, top: 50.5, width: 1601, height: 1200 })
+  const { frame, palette, marks } = blank()
+  renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [1280, 1000])
+  assert.equal(canvas.style.left, '0.25px')
+  assert.equal(canvas.style.top, '0.5px')
+})
+
+test('scaled fallback fits fractional bounds with matching CSS and backing dimensions', () => {
+  const canvas = fakeCanvas({ width: 239.8, height: 300 })
+  const { frame, palette, marks } = blank()
+  renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [239, 179])
+  assert.equal(canvas.style.width, '239px')
+  assert.equal(canvas.style.height, '179px')
+})
+
+test('DPR alone updates CSS and backing sizes on the same renderer', () => {
+  const canvas = fakeCanvas({ width: 960, height: 800 })
+  const draw = renderer(canvas, 320, 200, '#fff')
+  const { frame, palette, marks } = blank()
+  try {
+    for (const [dpr, width, height] of [[1, 960, 800], [1.5, 1280, 1000], [1.25, 960, 800], [1, 960, 800]]) {
+      globalThis.devicePixelRatio = dpr
+      draw(frame, palette, marks)
+      assert.deepEqual([canvas.width, canvas.height], [width, height])
+      assert.equal(canvas.style.width, `${width / dpr}px`)
+      assert.equal(canvas.style.height, `${height / dpr}px`)
+    }
+  } finally {
+    globalThis.devicePixelRatio = 1
   }
 })
