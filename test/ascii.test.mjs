@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { composer, mark, sampler, tiles, tone, ramp } from '../web/ascii.ts'
+import { colourSampler, composer, lift, mark, quantise, sampler, tiles, tone, ramp } from '../web/ascii.ts'
 
 test('fractional cells share pixels in both axes and use the live palette', () => {
   const frame = new Uint8Array(64000)
@@ -125,4 +125,40 @@ test('a thing in front of an outline wins', () => {
   const drawn = compose(scene)
   assert.equal(drawn[10 * 160 + 51].style, 'thing')
   assert.equal(drawn[10 * 160 + 60].style, 'line')
+})
+
+test('dark colours are lifted while keeping hue, saturation and grey', () => {
+  const [r, g, b] = lift(64, 0, 0)
+  assert.ok(r > 64)
+  assert.equal(Math.max(r, g, b), r)
+  assert.deepEqual([g, b], [0, 0])
+  const grey = lift(40, 40, 40)
+  assert.ok(grey[0] > 40)
+  assert.equal(new Set(grey).size, 1)
+  assert.deepEqual(lift(200, 100, 50), [200, 100, 50])
+  assert.deepEqual(lift(0, 0, 0), [0, 0, 0])
+})
+
+test('cells take the area-weighted palette colour from the live frame', () => {
+  const frame = new Uint8Array(64000)
+  const palette = new Uint8Array(1024)
+  palette.set([255, 0, 0], 4)
+  palette.set([0, 0, 255], 8)
+  // At 160×50 a cell is 2×4 pixels; make its left half red and right half blue.
+  for (let y = 0; y < 4; y++) {
+    frame.fill(1, y * 320, y * 320 + 1)
+    frame.fill(2, y * 320 + 1, y * 320 + 2)
+  }
+  const cells = colourSampler(160, 50)(frame, palette)
+  assert.deepEqual([...cells.slice(0, 3)], lift(127.5, 0, 127.5))
+  assert.ok(cells[0] > 100 && cells[2] > 100 && cells[1] === 0)
+  palette.set([0, 255, 0], 4)
+  const changed = colourSampler(160, 50)(frame, palette)
+  assert.ok(changed[1] > 100 && changed[0] === 0)
+  assert.deepEqual([...changed.slice(3, 6)], [0, 0, 0])
+})
+
+test('colour quantisation limits cached strips', () => {
+  assert.deepEqual([0, 7, 8, 17, 240, 255].map(quantise), [0, 0, 16, 16, 240, 255])
+  assert.ok(new Set(Array.from({ length: 256 }, (_, i) => quantise(i))).size <= 17)
 })
