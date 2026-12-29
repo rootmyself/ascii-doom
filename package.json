@@ -5,6 +5,13 @@
   "scripts": {
     "build:engine": "bash engine/build.sh",
     "fetch-wad": "node scripts/fetch-wad.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "dev": "vite --host localhost",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }
