@@ -250,9 +250,12 @@ test('fire held before End Game wipe and released during it stops being held wit
   assert.equal(s.gamestate, GS_DEMOSCREEN);
   assert.equal(s.fire_held, 1, 'fire should remain held at wipe start');
 
-  for (let i = 0; i < 60; i++) {
-    eng.keyOk(true, SAFE_KEYS[0]);
-    eng.keyOk(false, SAFE_KEYS[0]);
+  const unrelated = SAFE_KEYS.slice(0, 12);
+  for (let round = 0; round < 5; round++) {
+    for (const key of unrelated) {
+      eng.keyOk(true, key);
+      eng.keyOk(false, key);
+    }
   }
   eng.keyOk(false, KEY_FIRE);
   let guard = 0;
