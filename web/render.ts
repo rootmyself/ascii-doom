@@ -192,6 +192,7 @@ function checkGpu(gl: WebGL2RenderingContext, label: string) {
 }
 
 type GpuResources = {
+  gl: WebGL2RenderingContext
   program: WebGLProgram
   buffer: WebGLBuffer
   vao: WebGLVertexArrayObject
@@ -212,7 +213,8 @@ function unbind(gl: WebGL2RenderingContext) {
   gl.bindTexture(gl.TEXTURE_2D, null)
 }
 
-function release(gl: WebGL2RenderingContext, resources: GpuResources) {
+function release(resources: GpuResources) {
+  const gl = resources.gl
   unbind(gl)
   gl.deleteProgram(resources.program)
   gl.deleteBuffer(resources.buffer)
@@ -220,12 +222,21 @@ function release(gl: WebGL2RenderingContext, resources: GpuResources) {
   gl.deleteTexture(resources.texture)
 }
 
+// Terminal failures disable configure(), so drop the live renderer's GPU
+// objects here while the context is still usable.
+export function dispose(canvas: HTMLCanvasElement) {
+  const resources = liveResources.get(canvas)
+  if (!resources) return
+  liveResources.delete(canvas)
+  if (!resources.gl.isContextLost()) release(resources)
+}
+
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true })
   if (!gl) throw new Error('WebGL2를 사용할 수 없습니다. WebGL2를 지원하는 브라우저에서 실행해 주세요.')
   const previous = liveResources.get(canvas)
   if (previous) {
-    release(gl, previous)
+    release(previous)
     liveResources.delete(canvas)
   }
 
@@ -311,7 +322,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     // next frame must re-upload every cell even if its tile data is unchanged.
     let forceUpload = true
 
-    const gpu: GpuResources = { program: program!, buffer: buffer!, vao: vao!, texture: texture! }
+    const gpu: GpuResources = { gl, program: program!, buffer: buffer!, vao: vao!, texture: texture! }
     liveResources.set(canvas, gpu)
 
     return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {

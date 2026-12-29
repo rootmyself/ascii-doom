@@ -1,6 +1,6 @@
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
-import { renderer } from './render.ts'
+import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -72,6 +72,7 @@ function stop(text: string, loading = false) {
 function fail(text: string) {
   failed = true
   generation++
+  dispose(canvas)
   stop(text)
   restart.hidden = true
 }
