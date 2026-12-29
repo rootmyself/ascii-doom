@@ -1,0 +1,10 @@
+{
+  "name": "ascii-doom",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:engine": "bash engine/build.sh",
+    "fetch-wad": "node scripts/fetch-wad.mjs",
+    "test": "node --test test/engine.test.mjs"
+  }
+}
