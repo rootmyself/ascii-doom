@@ -23,6 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <stdint.h>
 
 #include "doomtype.h"
 
@@ -182,26 +184,107 @@ wad_file_t *W_AddFile (char *filename)
     else 
     {
     	// WAD file
-        W_Read(wad_file, 0, &header, sizeof(header));
+        // ascii-doom: validate header, directory and every lump bounds before
+        // trusting any of the file's sizes or offsets.
+        uint64_t dirlen64;
+        uint64_t dir_end;
 
-		if (strncmp(header.identification,"IWAD",4))
-		{
-			// Homebrew levels?
-			if (strncmp(header.identification,"PWAD",4))
-			{
-			I_Error ("Wad file %s doesn't have IWAD "
-				 "or PWAD id\n", filename);
-			}
+        if (wad_file->length < sizeof(header))
+        {
+            I_Error("Wad file %s is truncated: header needs %u bytes, file has %u",
+                    filename, (unsigned)sizeof(header), wad_file->length);
+        }
+        if (W_Read(wad_file, 0, &header, sizeof(header)) != sizeof(header))
+        {
+            I_Error("Wad file %s: short read in header", filename);
+        }
 
-			// ???modifiedgame = true;
-		}
+        if (memcmp(header.identification, "IWAD", 4) != 0
+         && memcmp(header.identification, "PWAD", 4) != 0)
+        {
+            I_Error("Wad file %s doesn't have IWAD or PWAD id\n", filename);
+        }
 
-		header.numlumps = LONG(header.numlumps);
-		header.infotableofs = LONG(header.infotableofs);
-		length = header.numlumps*sizeof(filelump_t);
-		fileinfo = Z_Malloc(length, PU_STATIC, 0);
+        header.numlumps = LONG(header.numlumps);
+        header.infotableofs = LONG(header.infotableofs);
 
-        W_Read(wad_file, header.infotableofs, fileinfo, length);
+        if (header.numlumps < 0)
+        {
+            I_Error("Wad file %s: negative lump count %d", filename, header.numlumps);
+        }
+        if (header.infotableofs < 0)
+        {
+            I_Error("Wad file %s: negative directory offset %d",
+                    filename, header.infotableofs);
+        }
+
+        dirlen64 = (uint64_t)(uint32_t)header.numlumps * (uint64_t)sizeof(filelump_t);
+        if (dirlen64 > (uint64_t)INT_MAX)
+        {
+            I_Error("Wad file %s: directory too large (%d lumps)",
+                    filename, header.numlumps);
+        }
+        if (dirlen64 > (uint64_t)wad_file->length)
+        {
+            I_Error("Wad file %s: directory (%llu bytes) exceeds file size (%u)",
+                    filename, (unsigned long long)dirlen64, wad_file->length);
+        }
+        dir_end = (uint64_t)(uint32_t)header.infotableofs + dirlen64;
+        if (dir_end > (uint64_t)wad_file->length)
+        {
+            I_Error("Wad file %s: directory at %d (%llu bytes) exceeds file size (%u)",
+                    filename, header.infotableofs,
+                    (unsigned long long)dirlen64, wad_file->length);
+        }
+        if (header.numlumps > INT_MAX - (int)numlumps)
+        {
+            I_Error("Wad file %s: total lump count overflows", filename);
+        }
+
+        length = (int)dirlen64;
+        if (length > 0)
+        {
+            fileinfo = Z_Malloc(length, PU_STATIC, 0);
+            if (W_Read(wad_file, (unsigned int)header.infotableofs,
+                       fileinfo, (size_t)length) != (size_t)length)
+            {
+                I_Error("Wad file %s: short read in directory", filename);
+            }
+        }
+        else
+        {
+            fileinfo = Z_Malloc(sizeof(filelump_t), PU_STATIC, 0);
+        }
+
+        filerover = fileinfo;
+        for (i = 0; i < (unsigned int)header.numlumps; ++i, ++filerover)
+        {
+            int32_t pos = LONG(filerover->filepos);
+            int32_t size = LONG(filerover->size);
+
+            if (size < 0)
+            {
+                I_Error("Wad file %s: lump %u has negative size %d",
+                        filename, i, size);
+            }
+            if (size == 0)
+            {
+                // zero-size marker lumps may have any offset
+                continue;
+            }
+            if (pos < 0)
+            {
+                I_Error("Wad file %s: lump %u has negative offset %d",
+                        filename, i, pos);
+            }
+            if ((uint64_t)(uint32_t)pos + (uint64_t)(uint32_t)size
+                > (uint64_t)wad_file->length)
+            {
+                I_Error("Wad file %s: lump %u (offset %d, size %d) exceeds file size (%u)",
+                        filename, i, pos, size, wad_file->length);
+            }
+        }
+
         newnumlumps += header.numlumps;
     }
 
