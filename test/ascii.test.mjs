@@ -127,6 +127,81 @@ test('a thing in front of an outline wins', () => {
   assert.equal(drawn[10 * 160 + 60].style, 'line')
 })
 
+test('dense grids keep letters, things and outlines inside source pixels', () => {
+  for (const [columns, rows] of [[320, 150], [320, 200]]) {
+    const scene = blank()
+    // An 8×8 pixel key silhouette.
+    for (let y = 20; y < 28; y++) scene.marks.fill(mark.redKey, y * 320 + 40, y * 320 + 48)
+    const drawn = compose(scene, columns, rows)
+    const letters = drawn.flatMap((tile, i) => tile.style === 'letter' ? [i] : [])
+    assert.ok(letters.length > 0, `letter at ${columns}×${rows}`)
+    for (const i of letters) {
+      const x = i % columns * 320 / columns, y = Math.floor(i / columns) * 200 / rows
+      assert.equal(drawn[i].glyph, 'R')
+      assert.equal(drawn[i].scale, 4)
+      assert.ok(x >= 40 && x < 48 && y >= 20 && y < 28, `letter outside at ${x},${y}`)
+    }
+
+    const thing = blank()
+    thing.marks[100 * 320 + 200] = mark.enemy
+    const cell = Math.floor(100 * rows / 200) * columns + 200
+    assert.equal(compose(thing, columns, rows)[cell].style, 'thing')
+
+    const upright = blank()
+    for (let y = 0; y < 200; y++) upright.marks[y * 320 + 100] = mark.vertical
+    const vertical = compose(upright, columns, rows)
+    assert.ok(vertical.every((tile, i) => i % columns === 100 ?
+      tile.style === 'line' && tile.glyph === '|' : tile.style === 'scene'))
+
+    const flat = blank()
+    flat.marks.fill(mark.flat, 100 * 320, 101 * 320)
+    const across = compose(flat, columns, rows)
+    const row = Math.floor(100 * rows / 200)
+    assert.ok(across.slice(row * columns, (row + 1) * columns).every(tile =>
+      tile.style === 'line' && tile.glyph === '-'))
+  }
+})
+
+test('dense grids keep items, other colour letters, doors and sloped/bottom outlines', () => {
+  for (const [columns, rows] of [[320, 150], [320, 200]]) {
+    for (const kind of [mark.enemy, mark.item]) {
+      const thing = blank()
+      thing.marks[100 * 320 + 200] = kind
+      const cell = Math.floor(100 * rows / 200) * columns + 200
+      assert.equal(compose(thing, columns, rows)[cell].style, 'thing')
+    }
+
+    for (const [name, glyph] of [['blue', 'B'], ['yellow', 'Y']]) {
+      for (const kind of [mark[`${name}Key`], mark[`${name}Door`]]) {
+        const scene = blank()
+        for (let y = 20; y < 28; y++) scene.marks.fill(kind, y * 320 + 40, y * 320 + 48)
+        const drawn = compose(scene, columns, rows)
+        const letters = drawn.flatMap((tile, i) => tile.style === 'letter' ? [i] : [])
+        assert.ok(letters.length > 0, `${name} at ${columns}×${rows}`)
+        for (const i of letters) {
+          assert.equal(drawn[i].glyph, glyph)
+          assert.equal(drawn[i].scale, 4)
+          const x = i % columns * 320 / columns, y = Math.floor(i / columns) * 200 / rows
+          assert.ok(x >= 40 && x < 48 && y >= 20 && y < 28, `letter outside at ${x},${y}`)
+        }
+      }
+    }
+
+    for (const [edge, at, glyph] of [
+      [mark.rising, 100, '/'],
+      [mark.falling, 100, '\\'],
+      [mark.bottom, 199, rows === 200 ? '-' : '_'],
+    ]) {
+      const scene = blank()
+      scene.marks.fill(edge, at * 320, (at + 1) * 320)
+      const row = Math.floor(at * rows / 200)
+      const drawn = compose(scene, columns, rows)
+      assert.ok(drawn.slice(row * columns, (row + 1) * columns).every(tile =>
+        tile.style === 'line' && tile.glyph === glyph), `${glyph} at row ${row} of ${columns}×${rows}`)
+    }
+  }
+})
+
 test('dark colours are lifted while keeping hue, saturation and grey', () => {
   const [r, g, b] = lift(64, 0, 0)
   assert.ok(r > 64)
