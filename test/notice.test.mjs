@@ -13,6 +13,8 @@ export function start(file) { return globalThis.__noticeStart(file) }
 // A temp copy of main.ts with a double engine.ts keeps main tests working
 // without module loader hooks that need a newer Node 22 minor release.
 const modules = makeTempDir('ascii-notice-')
+// 임시 디렉터리도 ESM 패키지 범위를 갖게 해 상위 package.json 설정과 무관하게 .ts 모듈을 읽는다.
+writeFileSync(join(modules.dir, 'package.json'), '{"type":"module"}')
 for (const name of ['main.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
   writeFileSync(join(modules.dir, name), readFileSync(join(ROOT, 'web', name)))
 writeFileSync(join(modules.dir, 'engine.ts'), engineSource)
