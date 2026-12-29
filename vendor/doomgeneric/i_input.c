@@ -344,7 +344,11 @@ void I_GetEvent(void)
             {
                 D_PostEvent(&event);
             }
+            // ascii-doom: web keeps draining other keys after a key-up up to
+            // the ring capacity; per-key order is enforced by DG_GetKey.
+#if !defined(AD_PLATFORM_WEB)
             break;
+#endif
         }
     }
 

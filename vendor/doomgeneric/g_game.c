@@ -205,6 +205,49 @@ static boolean *mousebuttons = &mousearray[1];  // allow [-1]
 int             mousex;
 int             mousey;         
 
+// ascii-doom: read-only keyboard/mouse state helpers for the web host state
+// getter. They do not affect game logic.
+boolean G_IsKeyDown(int key)
+{
+    return key >= 0 && key < NUMKEYS && gamekeydown[key];
+}
+
+int G_KeyDownCount(void)
+{
+    int i;
+    int count = 0;
+    for (i = 0; i < NUMKEYS; ++i)
+    {
+        if (gamekeydown[i])
+            count++;
+    }
+    return count;
+}
+
+unsigned int G_KeyDownChecksum(void)
+{
+    unsigned int sum = 0;
+    int i;
+    for (i = 0; i < NUMKEYS; ++i)
+    {
+        if (gamekeydown[i])
+            sum += (unsigned int)(i + 1);
+    }
+    return sum;
+}
+
+unsigned int G_GetMouseButtonsMask(void)
+{
+    unsigned int mask = 0;
+    int i;
+    for (i = 0; i < MAX_MOUSE_BUTTONS; ++i)
+    {
+        if (mousebuttons[i])
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
 static int      dclicktime;
 static boolean  dclickstate;
 static int      dclicks; 

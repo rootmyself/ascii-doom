@@ -13,12 +13,19 @@
 // current HEAPU8 (and HEAP32/HEAPU32) before reading pointers returned here.
 //
 // Input convention:
-//   ad_key(pressed, doomkey) appends to an ordered, growing key queue.
+//   ad_key(pressed, doomkey): buttons/keys have per-key FIFO queues with a
+//   global arrival sequence. Per tic at most one transition per key is
+//   delivered; other keys keep draining, and later transitions of a held-back
+//   key stay behind it. A press+release between two host calls stays pressed
+//   for one game tic.
 //   ad_mouse(buttons, dx, dy): buttons is a bitmask (bit 0 = left/fire),
 //   dx > 0 is right, dy > 0 is down on screen (so dy < 0 moves forward).
-//   Events are delivered in order without dropping; at most one accumulated
-//   mouse event is delivered per tic, and a press+release between two host
-//   calls stays pressed for one game tic.
+//   Motion accumulates without loss; button transitions are queued per button
+//   (release+press while held yields two edges), at most one per button per
+//   tic, in at most one ev_mouse per tic.
+//   While a screen wipe is running, each key/button's pending transitions
+//   collapse to at most one tap plus its final up/down state so a wipe cannot
+//   build a multi-second input backlog. Outside wipes nothing is collapsed.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +35,7 @@
 
 #include "doomgeneric.h"
 #include "doomdef.h"
+#include "doomkeys.h"
 #include "doomstat.h"
 #include "d_event.h"
 #include "d_loop.h"
@@ -37,6 +45,12 @@
 // Patched into vendor/doomgeneric/d_main.c for the incremental screen wipe.
 boolean D_WipeInProgress(void);
 boolean D_WipeTick(void);
+
+// Read-only input state helpers added to vendor/doomgeneric/g_game.c.
+boolean G_IsKeyDown(int key);
+int G_KeyDownCount(void);
+unsigned int G_KeyDownChecksum(void);
+unsigned int G_GetMouseButtonsMask(void);
 
 // Host notification hooks called from vendor/doomgeneric/i_system.c.
 void AD_ReportQuit(void);
@@ -68,49 +82,173 @@ static int s_argc = 0;
 static char **s_argv = NULL;
 
 // ---------------------------------------------------------------------------
-// Unbounded key queue (grows instead of overwriting unread events)
+// Per-key and per-mouse-button transition queues.
+//
+// Events are stored per source with a shared, monotonic sequence number so
+// different key-downs keep their relative arrival order while each key's own
+// order is FIFO. During a wipe, queues are collapsed in place to at most one
+// tap plus the final up/down state (at most 3 transitions per source).
 
-static unsigned short *g_key_queue = NULL;
-static size_t g_key_cap = 0;
-static size_t g_key_head = 0;
-static size_t g_key_tail = 0;
-static size_t g_key_count = 0;
+#define AD_NUM_KEYS 256
+#define AD_NUM_MOUSE_BUTTONS 8
 
-static int key_queue_push(unsigned short value)
+typedef struct {
+    uint32_t seq;
+    uint8_t pressed;
+} ad_transition_t;
+
+typedef struct {
+    ad_transition_t *items;
+    size_t cap;
+    size_t head;
+    size_t count;
+} ad_transition_queue_t;
+
+static ad_transition_queue_t g_key_queues[AD_NUM_KEYS];
+static uint8_t g_key_engine_state[AD_NUM_KEYS];
+static uint8_t g_key_delivered_tic[AD_NUM_KEYS];
+static size_t g_key_pending_total = 0;
+static uint32_t g_next_seq = 1;
+
+static ad_transition_queue_t g_mouse_queues[AD_NUM_MOUSE_BUTTONS];
+static uint8_t g_mouse_engine_state[AD_NUM_MOUSE_BUTTONS];
+static uint8_t g_mouse_host_state = 0;
+static size_t g_mouse_pending_total = 0;
+static int g_mouse_pending_dx = 0;
+static int g_mouse_pending_dy = 0;
+
+static ad_transition_t tq_peek(const ad_transition_queue_t *q)
 {
-    if (g_key_count == g_key_cap)
+    return q->items[q->head];
+}
+
+static void tq_pop(ad_transition_queue_t *q)
+{
+    q->head = (q->head + 1) % q->cap;
+    q->count--;
+    if (q->count == 0)
+        q->head = 0;
+}
+
+static int tq_push(ad_transition_queue_t *q, uint32_t seq, uint8_t pressed)
+{
+    if (q->count == q->cap)
     {
-        size_t new_cap = g_key_cap ? g_key_cap * 2 : 1024;
-        unsigned short *fresh = (unsigned short *)malloc(new_cap * sizeof(unsigned short));
+        size_t new_cap = q->cap ? q->cap * 2 : 16;
+        ad_transition_t *fresh = (ad_transition_t *)malloc(new_cap * sizeof(ad_transition_t));
         size_t i;
         if (fresh == NULL)
             return -1;
-        for (i = 0; i < g_key_count; ++i)
-            fresh[i] = g_key_queue[(g_key_head + i) % g_key_cap];
-        free(g_key_queue);
-        g_key_queue = fresh;
-        g_key_cap = new_cap;
-        g_key_head = 0;
-        g_key_tail = g_key_count;
+        for (i = 0; i < q->count; ++i)
+            fresh[i] = q->items[(q->head + i) % q->cap];
+        free(q->items);
+        q->items = fresh;
+        q->cap = new_cap;
+        q->head = 0;
     }
-    g_key_queue[g_key_tail] = value;
-    g_key_tail = (g_key_tail + 1) % g_key_cap;
-    g_key_count++;
+    q->items[(q->head + q->count) % q->cap].seq = seq;
+    q->items[(q->head + q->count) % q->cap].pressed = pressed;
+    q->count++;
     return 0;
 }
 
-// Keys whose key-down was delivered during the current engine tic. A key-up
-// for one of these waits for the next tic so a press+release between two host
-// ticks still holds the key for one full game tic.
-static unsigned char g_key_down_delivered[256];
+// Collapse a queue relative to the engine's current state: keep the final
+// state and at most one tap (press+release or release+press cycle).
+static void tq_collapse(ad_transition_queue_t *q, uint8_t current_state, size_t *total)
+{
+    size_t old_count = q->count;
+    size_t i;
+    uint8_t sim = current_state;
+    ad_transition_t t0 = {0, 0}, t1 = {0, 0}, tlast = {0, 0};
+    ad_transition_t keep[3];
+    int transitions = 0;
+    int nkeep = 0;
 
-// Mouse state: host calls accumulate movement and latch presses; at most one
-// ev_mouse is released per engine tic via DG_GetMouse.
-static int g_mouse_pending_dx = 0;
-static int g_mouse_pending_dy = 0;
-static unsigned char g_mouse_held = 0;
-static unsigned char g_mouse_pressed = 0;
-static unsigned char g_mouse_delivered = 0;
+    if (old_count == 0)
+        return;
+
+    for (i = 0; i < old_count; ++i)
+    {
+        ad_transition_t ev = q->items[(q->head + i) % q->cap];
+        if (ev.pressed == sim)
+            continue;
+        sim = ev.pressed;
+        if (transitions == 0)
+            t0 = ev;
+        else if (transitions == 1)
+            t1 = ev;
+        tlast = ev;
+        transitions++;
+    }
+
+    if (transitions == 1)
+    {
+        keep[nkeep++] = t0;
+    }
+    else if (transitions >= 2)
+    {
+        keep[nkeep++] = t0;
+        keep[nkeep++] = t1;
+        if ((transitions & 1) != 0)
+            keep[nkeep++] = tlast;
+    }
+
+    *total -= old_count;
+    q->head = 0;
+    q->count = 0;
+    for (i = 0; i < (size_t)nkeep; ++i)
+    {
+        if (tq_push(q, keep[i].seq, keep[i].pressed) != 0)
+            break;
+    }
+    *total += q->count;
+}
+
+static void collapse_key(int key)
+{
+    tq_collapse(&g_key_queues[key], g_key_engine_state[key], &g_key_pending_total);
+}
+
+static void collapse_mouse_button(int button)
+{
+    tq_collapse(&g_mouse_queues[button], g_mouse_engine_state[button],
+                &g_mouse_pending_total);
+}
+
+static void collapse_all_inputs(void)
+{
+    int i;
+    for (i = 0; i < AD_NUM_KEYS; ++i)
+        collapse_key(i);
+    for (i = 0; i < AD_NUM_MOUSE_BUTTONS; ++i)
+        collapse_mouse_button(i);
+}
+
+static void sync_engine_input_state(void)
+{
+    unsigned int mouse_mask = G_GetMouseButtonsMask();
+    int i;
+    for (i = 0; i < AD_NUM_KEYS; ++i)
+        g_key_engine_state[i] = G_IsKeyDown(i) ? 1 : 0;
+    for (i = 0; i < AD_NUM_MOUSE_BUTTONS; ++i)
+        g_mouse_engine_state[i] = (mouse_mask & (1u << i)) ? 1 : 0;
+}
+
+static int key_push_transition(int key, int pressed)
+{
+    if (tq_push(&g_key_queues[key], g_next_seq++, (uint8_t)(pressed ? 1 : 0)) != 0)
+        return -1;
+    g_key_pending_total++;
+    return 0;
+}
+
+static int mouse_push_transition(int button, uint8_t pressed)
+{
+    if (tq_push(&g_mouse_queues[button], g_next_seq++, pressed) != 0)
+        return -1;
+    g_mouse_pending_total++;
+    return 0;
+}
 
 // ---------------------------------------------------------------------------
 // doomgeneric platform callbacks
@@ -140,50 +278,91 @@ uint32_t DG_GetTicksMs(void)
 // Called once per engine tic from I_GetEvent() (vendor/doomgeneric/i_input.c).
 void DG_BeginTic(void)
 {
-    memset(g_key_down_delivered, 0, sizeof(g_key_down_delivered));
+    memset(g_key_delivered_tic, 0, sizeof(g_key_delivered_tic));
 }
 
+// Deliver at most one transition per key this tic. Keys whose head transition
+// was already delivered are skipped so other keys keep draining; their later
+// transitions stay queued behind the head, preserving per-key order.
+// Among deliverable keys the earliest arrival sequence goes first.
 int DG_GetKey(int *pressed, unsigned char *key)
 {
-    unsigned short value;
-    int is_pressed;
-    unsigned char doomkey;
+    int k;
+    int best_key = -1;
+    uint32_t best_seq = 0;
+    ad_transition_queue_t *q;
+    ad_transition_t ev;
 
-    if (g_key_count == 0)
+    if (g_key_pending_total == 0)
         return 0;
 
-    value = g_key_queue[g_key_head];
-    is_pressed = value >> 8;
-    doomkey = (unsigned char)(value & 0xff);
+    for (k = 0; k < AD_NUM_KEYS; ++k)
+    {
+        if (g_key_delivered_tic[k])
+            continue;
+        q = &g_key_queues[k];
+        if (q->count == 0)
+            continue;
+        if (best_key < 0 || q->items[q->head].seq < best_seq)
+        {
+            best_key = k;
+            best_seq = q->items[q->head].seq;
+        }
+    }
 
-    // Defer a key-up to the next tic if its key-down was delivered this tic.
-    if (!is_pressed && g_key_down_delivered[doomkey])
+    if (best_key < 0)
         return 0;
 
-    g_key_head = (g_key_head + 1) % g_key_cap;
-    g_key_count--;
-    g_key_down_delivered[doomkey] = is_pressed ? 1 : 0;
-    *pressed = is_pressed;
-    *key = doomkey;
+    q = &g_key_queues[best_key];
+    ev = tq_peek(q);
+    tq_pop(q);
+    g_key_pending_total--;
+    g_key_delivered_tic[best_key] = 1;
+    g_key_engine_state[best_key] = ev.pressed;
+    *pressed = ev.pressed;
+    *key = (unsigned char)best_key;
     return 1;
 }
 
-// Returns one accumulated ev_mouse per tic (or a release event when a
-// between-tic click was already delivered). Screen convention: dx > 0 is
-// right, dy > 0 is down, so ev_mouse data3 (vertical look/move) is -dy.
+// Returns at most one accumulated ev_mouse per engine tic. Each mouse button
+// advances at most one queued transition per tic (ordered edges), while
+// motion is accumulated and sent with the next event without loss.
+// Screen convention: dx > 0 is right, dy > 0 is down, so ev_mouse data3
+// (vertical look/move) is -dy.
 int DG_GetMouse(int *buttons, int *dx, int *dy)
 {
-    unsigned char target = (unsigned char)(g_mouse_held | g_mouse_pressed);
+    int b;
+    int any_transition = 0;
+    unsigned char mask = 0;
 
-    if (g_mouse_pending_dx == 0 && g_mouse_pending_dy == 0
-        && target == g_mouse_delivered && g_mouse_pressed == 0)
+    if (g_mouse_pending_total == 0
+        && g_mouse_pending_dx == 0 && g_mouse_pending_dy == 0)
         return 0;
 
-    *buttons = target;
+    for (b = 0; b < AD_NUM_MOUSE_BUTTONS; ++b)
+    {
+        if (g_mouse_queues[b].count > 0)
+        {
+            ad_transition_t ev = tq_peek(&g_mouse_queues[b]);
+            tq_pop(&g_mouse_queues[b]);
+            g_mouse_pending_total--;
+            g_mouse_engine_state[b] = ev.pressed;
+            any_transition = 1;
+        }
+    }
+
+    if (!any_transition && g_mouse_pending_dx == 0 && g_mouse_pending_dy == 0)
+        return 0;
+
+    for (b = 0; b < AD_NUM_MOUSE_BUTTONS; ++b)
+    {
+        if (g_mouse_engine_state[b])
+            mask |= (unsigned char)(1u << b);
+    }
+
+    *buttons = mask;
     *dx = g_mouse_pending_dx;
     *dy = -g_mouse_pending_dy;
-    g_mouse_delivered = target;
-    g_mouse_pressed = 0;
     g_mouse_pending_dx = 0;
     g_mouse_pending_dy = 0;
     return 1;
@@ -245,13 +424,17 @@ int ad_start(int argc, char **argv)
     g_message[0] = '\0';
     g_started = 0;
     g_clock_ticks = 0;
-    g_key_head = g_key_tail = g_key_count = 0;
-    memset(g_key_down_delivered, 0, sizeof(g_key_down_delivered));
+    memset(g_key_queues, 0, sizeof(g_key_queues));
+    memset(g_key_engine_state, 0, sizeof(g_key_engine_state));
+    memset(g_key_delivered_tic, 0, sizeof(g_key_delivered_tic));
+    g_key_pending_total = 0;
+    g_next_seq = 1;
+    memset(g_mouse_queues, 0, sizeof(g_mouse_queues));
+    memset(g_mouse_engine_state, 0, sizeof(g_mouse_engine_state));
+    g_mouse_host_state = 0;
+    g_mouse_pending_total = 0;
     g_mouse_pending_dx = 0;
     g_mouse_pending_dy = 0;
-    g_mouse_held = 0;
-    g_mouse_pressed = 0;
-    g_mouse_delivered = 0;
 
     if (setjmp(g_jump))
         return g_status;
@@ -280,7 +463,14 @@ int ad_start(int argc, char **argv)
     doomgeneric_Create(s_argc, s_argv);
     g_jump_active = 0;
     if (g_status == AD_STATUS_RUNNING)
+    {
         g_started = 1;
+        if (D_WipeInProgress())
+        {
+            sync_engine_input_state();
+            collapse_all_inputs();
+        }
+    }
     return g_status;
 }
 
@@ -305,11 +495,24 @@ int ad_tick(void)
     if (D_WipeInProgress())
     {
         // Game tics are frozen during a wipe (as in the original loop).
+        collapse_all_inputs();
         D_WipeTick();
+        if (D_WipeInProgress())
+        {
+            sync_engine_input_state();
+            collapse_all_inputs();
+        }
     }
     else
     {
         doomgeneric_Tick();
+        if (D_WipeInProgress())
+        {
+            // A wipe just started (e.g., a level load may have cleared the
+            // engine's key/mouse state); resync before collapsing input.
+            sync_engine_input_state();
+            collapse_all_inputs();
+        }
     }
 
     g_jump_active = 0;
@@ -341,36 +544,58 @@ unsigned char *ad_palette(void)
     return palette;
 }
 
-// ad_key(pressed, doomkey): append a key event to the ordered host queue.
-// Returns 0 on success, -1 for an invalid key or when the engine is not
-// running. Events are never dropped, including key-ups during a wipe.
+// ad_key(pressed, doomkey): append a key transition to the per-key FIFO.
+// Returns 0 on success, -1 for an invalid key, allocation failure, or when
+// the engine is not running. Events are never dropped; during a wipe each
+// key's pending queue is collapsed to at most one tap + final state.
 EMSCRIPTEN_KEEPALIVE
 int ad_key(int pressed, int doomkey)
 {
-    unsigned short value;
     if (!g_started || g_status != AD_STATUS_RUNNING)
         return -1;
     if (doomkey < 0 || doomkey > 255)
         return -1;
-    value = (unsigned short)(((pressed ? 1 : 0) << 8) | doomkey);
-    return key_queue_push(value);
+    if (key_push_transition(doomkey, pressed) != 0)
+        return -1;
+    if (D_WipeInProgress())
+        collapse_key(doomkey);
+    return 0;
 }
 
 // Mouse convention: buttons is a bitmask (bit 0 = left/fire), dx > 0 is right,
-// dy > 0 is down on screen. Movement is accumulated and at most one ev_mouse
-// is posted per tic; a press+release between two ticks is preserved as a
-// one-tic press followed by a release event on the next tic.
+// dy > 0 is down on screen. Motion accumulates without loss and is delivered
+// with at most one ev_mouse per tic. Button edges are queued per button, so
+// release+press while held yields a release edge then a press edge on
+// successive tics. During a wipe each button's pending edges collapse to at
+// most one tap + final state.
 // Calls do not run engine code. Views derived from WASM memory must be
 // re-read after any call that may allocate (memory growth detaches them).
 EMSCRIPTEN_KEEPALIVE
 void ad_mouse(int buttons, int dx, int dy)
 {
     unsigned char mask;
+    unsigned char changed;
+    int b;
+
     if (!g_started || g_status != AD_STATUS_RUNNING)
         return;
+
     mask = (unsigned char)(buttons & 0xff);
-    g_mouse_pressed |= (unsigned char)(mask & (unsigned char)~g_mouse_held);
-    g_mouse_held = mask;
+    changed = (unsigned char)(mask ^ g_mouse_host_state);
+    g_mouse_host_state = mask;
+
+    for (b = 0; b < AD_NUM_MOUSE_BUTTONS; ++b)
+    {
+        if (changed & (1u << b))
+        {
+            if (mouse_push_transition(b, (uint8_t)((mask >> b) & 1)) == 0
+             && D_WipeInProgress())
+            {
+                collapse_mouse_button(b);
+            }
+        }
+    }
+
     g_mouse_pending_dx += dx;
     g_mouse_pending_dy += dy;
 }
@@ -380,9 +605,16 @@ void ad_mouse(int buttons, int dx, int dy)
 //  4 leveltime        5 menuactive      6 demoplayback    7 wipe_in_progress
 //  8 health           9 ready_weapon   10 bullets        11 player_x (fixed)
 // 12 player_y (fixed) 13 player_angle (unsigned)
+// 14 up_held          15 left_held      16 fire_held
+// 17 key_down_count   18 key_down_checksum (sum of keycode+1 for each held key)
+// 19 up_input         20 left_input     21 fire_input
+// Fields 14-18 expose Doom's post-delivery gamekeydown state for host tests
+// and diagnostics; checksum is 0 when no keys are held. Fields 19-21 expose
+// the platform's last transition delivered to Doom events for those keys (it
+// also changes where G_Responder ignores key-up, e.g. title screen).
 // Re-derive the HEAP32 view from the module's current heap before reading;
 // memory growth detaches old views.
-#define AD_STATE_COUNT 14
+#define AD_STATE_COUNT 22
 
 EMSCRIPTEN_KEEPALIVE
 const int32_t *ad_state(void)
@@ -416,6 +648,14 @@ const int32_t *ad_state(void)
         state[12] = mo->y;
         state[13] = (int32_t)mo->angle;
     }
+    state[14] = G_IsKeyDown(KEY_UPARROW) ? 1 : 0;
+    state[15] = G_IsKeyDown(KEY_LEFTARROW) ? 1 : 0;
+    state[16] = G_IsKeyDown(KEY_FIRE) ? 1 : 0;
+    state[17] = G_KeyDownCount();
+    state[18] = (int32_t)G_KeyDownChecksum();
+    state[19] = g_key_engine_state[KEY_UPARROW] ? 1 : 0;
+    state[20] = g_key_engine_state[KEY_LEFTARROW] ? 1 : 0;
+    state[21] = g_key_engine_state[KEY_FIRE] ? 1 : 0;
     return state;
 }
 

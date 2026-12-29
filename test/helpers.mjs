@@ -36,6 +36,7 @@ export const STATUS = {
 export const KEY_ESCAPE = 27;
 export const KEY_ENTER = 13;
 export const KEY_FIRE = 0xa3;
+export const KEY_LEFTARROW = 0xac;
 export const KEY_UPARROW = 0xad;
 export const KEY_DOWNARROW = 0xae;
 
@@ -43,10 +44,12 @@ export const GS_LEVEL = 0;
 export const GS_DEMOSCREEN = 3;
 
 // ad_state() field indices
-export const STATE_FIELDS = 14;
+export const STATE_FIELDS = 22;
 export const STATE_NAMES = [
   'gamestate', 'episode', 'map', 'skill', 'leveltime', 'menuactive',
   'demoplayback', 'wipe', 'health', 'weapon', 'bullets', 'x', 'y', 'angle',
+  'up_held', 'left_held', 'fire_held', 'key_down_count', 'key_down_checksum',
+  'up_input', 'left_input', 'fire_input',
 ];
 
 export function makeTempDir(prefix) {
