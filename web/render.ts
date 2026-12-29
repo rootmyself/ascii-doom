@@ -173,7 +173,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
         strip = paintStrip(tiles, w, h, hue, false, pageBackground)
       }
       for (let i = 0; i < letterStart; i++) sourceX[i] = i * w
-      for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (i - letterStart) * w
+      for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (original ? i - letterStart : i) * w
       ctx.imageSmoothingEnabled = false
       clearRect(0, 0, width, height)
       shown.fill(0)

@@ -1,9 +1,10 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderer, StripCache } from '../web/render.ts'
-import { tiles } from '../web/ascii.ts'
+import { mark, tiles } from '../web/ascii.ts'
 
 const glyphCount = tiles.filter(tile => tile.style !== 'letter').length
+const letterStart = tiles.findIndex(tile => tile.style === 'letter')
 const letterCount = tiles.length - glyphCount
 
 const oldDocument = globalThis.document
@@ -189,4 +190,55 @@ test('renderer evicts least recently used colour strips by byte budget', () => {
   assert.equal(created.length, base + 3)
   draw(frame, palette, marks)
   assert.equal(created.length, base + 3)
+})
+
+function fillBlock(buffer, value, col, row, width, height, columns = 80, rows = 25) {
+  for (let r = row; r < row + height; r++)
+    for (let c = col; c < col + width; c++) fillCell(buffer, value, c, r, columns, rows)
+}
+
+function letterScene() {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  fillBlock(marks, mark.redKey, 5, 4, 6, 6)
+  fillBlock(marks, mark.blueKey, 30, 4, 6, 6)
+  fillBlock(marks, mark.yellowKey, 55, 4, 6, 6)
+  return { frame, palette, marks }
+}
+
+test('drawImage letter source rects match the slots painted by each strip layout', () => {
+  const w = 4
+  for (const original of [false, true]) {
+    created = []
+    const canvas = fakeCanvas({ width: 320, height: 200 })
+    const hue = '#73ff91'
+    const draw = renderer(canvas, 80, 25, hue, original)
+    const { frame, palette, marks } = letterScene()
+    draw(frame, palette, marks)
+
+    const strip = original ? created.find(canvas => canvas.width === w * letterCount) : created[0]
+    assert.ok(strip, original ? 'letter strip' : 'mono strip')
+    if (!original) assert.equal(created.length, 1)
+
+    const draws = canvas.calls.filter(call => call.op === 'drawImage')
+    const letterDraws = draws.filter(call => original
+      ? call.image === strip
+      : call.image === strip && call.sx / w >= letterStart)
+    const seen = new Set()
+    for (const call of letterDraws) {
+      assert.equal(call.image, strip)
+      assert.equal(call.sx % w, 0)
+      const slot = call.sx / w
+      const glyph = original ? tiles[letterStart + slot].glyph : tiles[slot].glyph
+      assert.ok(glyph === 'R' || glyph === 'B' || glyph === 'Y', `slot ${slot} painted ${glyph}`)
+      seen.add(glyph)
+      const texts = strip.calls.filter(c => c.op === 'fillText' && c.x >= slot * w && c.x < (slot + 1) * w)
+      assert.equal(texts.length, 1, `one glyph at slot ${slot}`)
+      assert.equal(texts[0].text, glyph)
+      const background = original ? { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }[glyph] : hue
+      assert.ok(strip.calls.some(c => c.op === 'fillRect' && c.x === slot * w && c.fillStyle === background))
+    }
+    assert.deepEqual([...seen].sort(), ['B', 'R', 'Y'])
+  }
 })
