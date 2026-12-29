@@ -52,9 +52,10 @@
 #include "z_zone.h"
 
 #if defined(AD_PLATFORM_WEB)
-// ascii-doom: host notification hooks implemented in engine/platform_web.c
-void AD_ReportQuit(void);
-void AD_ReportError(const char *message);
+// ascii-doom: host notification hooks implemented in engine/platform_web.c.
+// They never return: they jump back to the host boundary or trap.
+__attribute__((noreturn)) void AD_ReportQuit(void);
+__attribute__((noreturn)) void AD_ReportError(const char *message);
 #endif
 
 #ifdef __MACOSX__
@@ -264,15 +265,15 @@ void I_Quit (void)
     }
 
 #if defined(AD_PLATFORM_WEB)
-    // ascii-doom: hand the quit event to the host instead of exiting
+    // ascii-doom: hand the quit event to the host instead of exiting;
+    // AD_ReportQuit never returns.
     AD_ReportQuit();
-    return;
-#endif
-
+#else
 #if ORIGCODE
     SDL_Quit();
 
     exit(0);
+#endif
 #endif
 }
 
@@ -417,10 +418,9 @@ void I_Error (char *error, ...)
 
 #if defined(AD_PLATFORM_WEB)
     // ascii-doom: hand the formatted error message to the host instead of
-    // opening a GUI dialog or calling exit() and aborting the WASM runtime
+    // opening a GUI dialog or calling exit(); never returns to the caller.
     AD_ReportError(msgbuf);
-    return;
-#endif
+#else
 
     exit_gui_popup = !M_ParmExists("-nogui");
 
@@ -486,6 +486,7 @@ void I_Error (char *error, ...)
     exit(-1);
 #else
     exit(-1);
+#endif
 #endif
 }
 

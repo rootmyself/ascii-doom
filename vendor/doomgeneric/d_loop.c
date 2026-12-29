@@ -767,9 +767,14 @@ void TryRunTics (void)
     while (!PlayersInGame() || lowtic < gametic/ticdup + counts)
     {
         // ascii-doom: singletics has no async net input and DG_SleepMs never
-        // advances the clock, so waiting here could spin forever.
+        // advances the clock. Waiting here could spin forever, and silently
+        // returning would drop the ticcmd that BuildNewTic just built.
         if (singletics)
-            return;
+        {
+            I_Error ("TryRunTics: singletics wait would drop a tic "
+                     "(lowtic=%i gametic=%i counts=%i)",
+                     lowtic, gametic, counts);
+        }
 
 	NetUpdate ();
 

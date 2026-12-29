@@ -1084,6 +1084,11 @@ void PrintGameVersion(void)
 
 static void D_Endoom(void)
 {
+#if defined(AD_PLATFORM_WEB)
+    // ascii-doom: no text-mode ENDOOM screen on web. Skip the lump lookup so
+    // an IWAD without ENDOOM still quits cleanly; I_Quit reports to the host.
+    return;
+#else
     byte *endoom;
 
     // Don't show ENDOOM if we have it disabled, or we're running
@@ -1100,10 +1105,6 @@ static void D_Endoom(void)
 
     I_Endoom(endoom);
 
-#if defined(AD_PLATFORM_WEB)
-    // ascii-doom: I_Quit reports the quit event to the host; never exit()
-    (void)endoom;
-#else
 	exit(0);
 #endif
 }

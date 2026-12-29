@@ -1,6 +1,24 @@
 // Web/Node platform layer for doomgeneric.
 // The host owns the clock and calls ad_tick() once per engine tic.
 // Game logic, rendering and WAD loading remain in vendor/doomgeneric.
+//
+// Lifecycle: one ad_start() per module instance. Create a new module instance
+// for each new game; a second ad_start() on the same instance is refused.
+// ad_status()/ad_tick() return codes:
+//   0 running, 1 quit, 2 error, 3 not started, 4 ad_start refused (already used).
+//
+// Memory: the module is built with ALLOW_MEMORY_GROWTH, so any call that can
+// allocate may grow memory and detach previously created typed-array views.
+// After every call that can allocate, re-derive views from the module's
+// current HEAPU8 (and HEAP32/HEAPU32) before reading pointers returned here.
+//
+// Input convention:
+//   ad_key(pressed, doomkey) appends to an ordered, growing key queue.
+//   ad_mouse(buttons, dx, dy): buttons is a bitmask (bit 0 = left/fire),
+//   dx > 0 is right, dy > 0 is down on screen (so dy < 0 moves forward).
+//   Events are delivered in order without dropping; at most one accumulated
+//   mouse event is delivered per tic, and a press+release between two host
+//   calls stays pressed for one game tic.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,11 +48,14 @@ void AD_ReportError(const char *message);
 enum {
     AD_STATUS_RUNNING = 0,
     AD_STATUS_QUIT = 1,
-    AD_STATUS_ERROR = 2
+    AD_STATUS_ERROR = 2,
+    AD_STATUS_NOT_STARTED = 3,
+    AD_STATUS_START_REFUSED = 4
 };
 
-static int g_status = AD_STATUS_RUNNING;
+static int g_status = AD_STATUS_NOT_STARTED;
 static int g_started = 0;
+static int g_start_attempted = 0;
 static char g_message[512];
 static jmp_buf g_jump;
 static int g_jump_active = 0;
@@ -176,41 +197,61 @@ void DG_SetWindowTitle(const char *title)
 // ---------------------------------------------------------------------------
 // Engine -> host event reporting
 
-void AD_ReportQuit(void)
+// Record the quit event and leave the engine frame. With no active host
+// boundary to jump to there is no safe way to continue, so trap.
+__attribute__((noreturn)) void AD_ReportQuit(void)
 {
     g_status = AD_STATUS_QUIT;
+    g_started = 0;
     snprintf(g_message, sizeof(g_message), "quit requested");
     if (g_jump_active)
     {
         g_jump_active = 0;
         longjmp(g_jump, 1);
     }
+    __builtin_trap();
 }
 
-void AD_ReportError(const char *message)
+__attribute__((noreturn)) void AD_ReportError(const char *message)
 {
     g_status = AD_STATUS_ERROR;
+    g_started = 0;
     snprintf(g_message, sizeof(g_message), "%s", message ? message : "unknown error");
     if (g_jump_active)
     {
         g_jump_active = 0;
         longjmp(g_jump, 1);
     }
+    __builtin_trap();
 }
 
 // ---------------------------------------------------------------------------
 // Exported host API (all prefixed ad_)
 
+// ad_start(argc, argv): initialize and run engine startup once per module
+// instance. Returns 0 on success, 2 on engine error (see ad_message()), or 4
+// if this module instance already attempted a start. A new game requires a
+// new module instance. May allocate; re-derive WASM memory views afterwards.
 EMSCRIPTEN_KEEPALIVE
 int ad_start(int argc, char **argv)
 {
     int i;
+
+    if (g_start_attempted)
+        return AD_STATUS_START_REFUSED;
+    g_start_attempted = 1;
 
     g_status = AD_STATUS_RUNNING;
     g_message[0] = '\0';
     g_started = 0;
     g_clock_ticks = 0;
     g_key_head = g_key_tail = g_key_count = 0;
+    memset(g_key_down_delivered, 0, sizeof(g_key_down_delivered));
+    g_mouse_pending_dx = 0;
+    g_mouse_pending_dy = 0;
+    g_mouse_held = 0;
+    g_mouse_pressed = 0;
+    g_mouse_delivered = 0;
 
     if (setjmp(g_jump))
         return g_status;
@@ -223,9 +264,7 @@ int ad_start(int argc, char **argv)
     s_argv = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
     if (s_argv == NULL)
     {
-        g_jump_active = 0;
         AD_ReportError("out of memory allocating argv");
-        return g_status;
     }
     for (i = 0; i < argc; ++i)
     {
@@ -233,9 +272,7 @@ int ad_start(int argc, char **argv)
         s_argv[i] = strdup(src);
         if (s_argv[i] == NULL)
         {
-            g_jump_active = 0;
             AD_ReportError("out of memory copying argv");
-            return g_status;
         }
     }
     s_argv[argc] = NULL;
@@ -247,11 +284,16 @@ int ad_start(int argc, char **argv)
     return g_status;
 }
 
+// ad_tick(): advance one engine tic (or one wipe step, with game tics frozen).
+// Returns 0 while running, 1 after quit, 2 after error, 3 before ad_start.
+// May allocate (memory growth); re-derive WASM memory views afterwards.
 EMSCRIPTEN_KEEPALIVE
 int ad_tick(void)
 {
-    if (!g_started || g_status != AD_STATUS_RUNNING)
+    if (g_status != AD_STATUS_RUNNING)
         return g_status;
+    if (!g_started)
+        return AD_STATUS_NOT_STARTED;
 
     // Advance the virtual clock exactly one tic per host call.
     g_clock_ticks++;
@@ -274,24 +316,40 @@ int ad_tick(void)
     return g_status;
 }
 
+// ad_framebuffer(): pointer to the 320x200 palette-indexed I_VideoBuffer,
+// or NULL before start/after quit or error. Re-derive the heap view from the
+// module's current HEAPU8 before reading; memory growth detaches old views.
 EMSCRIPTEN_KEEPALIVE
 unsigned char *ad_framebuffer(void)
 {
+    if (!g_started)
+        return NULL;
     return I_VideoBuffer;
 }
 
+// ad_palette(): pointer to 256 RGBA entries (1024 bytes) for the active
+// palette including gamma and damage/pickup tints. Re-derive the heap view
+// from the module's current HEAPU8 before reading; growth detaches old views.
 EMSCRIPTEN_KEEPALIVE
 unsigned char *ad_palette(void)
 {
     static unsigned char palette[256 * 4];
-    I_GetPaletteRGBA(palette);
+    if (!g_started)
+        memset(palette, 0, sizeof(palette));
+    else
+        I_GetPaletteRGBA(palette);
     return palette;
 }
 
+// ad_key(pressed, doomkey): append a key event to the ordered host queue.
+// Returns 0 on success, -1 for an invalid key or when the engine is not
+// running. Events are never dropped, including key-ups during a wipe.
 EMSCRIPTEN_KEEPALIVE
 int ad_key(int pressed, int doomkey)
 {
     unsigned short value;
+    if (!g_started || g_status != AD_STATUS_RUNNING)
+        return -1;
     if (doomkey < 0 || doomkey > 255)
         return -1;
     value = (unsigned short)(((pressed ? 1 : 0) << 8) | doomkey);
@@ -322,17 +380,25 @@ void ad_mouse(int buttons, int dx, int dy)
 //  4 leveltime        5 menuactive      6 demoplayback    7 wipe_in_progress
 //  8 health           9 ready_weapon   10 bullets        11 player_x (fixed)
 // 12 player_y (fixed) 13 player_angle (unsigned)
+// Re-derive the HEAP32 view from the module's current heap before reading;
+// memory growth detaches old views.
 #define AD_STATE_COUNT 14
 
 EMSCRIPTEN_KEEPALIVE
 const int32_t *ad_state(void)
 {
     static int32_t state[AD_STATE_COUNT];
-    int c = consoleplayer;
-    player_t *p = &players[c];
-    mobj_t *mo = p->mo;
+    int c;
+    player_t *p;
+    mobj_t *mo;
 
     memset(state, 0, sizeof(state));
+    if (!g_started)
+        return state;
+
+    c = consoleplayer;
+    p = &players[c];
+    mo = p->mo;
     state[0] = (int32_t)gamestate;
     state[1] = gameepisode;
     state[2] = gamemap;
