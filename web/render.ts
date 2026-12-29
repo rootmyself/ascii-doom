@@ -21,7 +21,8 @@ const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 // 16 MiB holds 672 strips at 240×75 DPR2, 1149 at 320×100, 1650 at 320×150 and
 // 2269 at 320×200, over 2× the whole-turn working set, so a frame does not
 // thrash while memory stays bounded. The slow frames in profiling rebuilt no
-// strips, so cache misses were not the p95 cause.
+// strips, so cache misses were not the p95 cause. The pixel-buffer path adds a
+// width×height×4 byte frame buffer.
 export const stripBudget = 16 * 1024 * 1024
 
 function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
@@ -153,7 +154,8 @@ function pixelStrip(strip: HTMLCanvasElement, w: number, h: number): PixelStrip 
 // but its tie-breaking depends on the cell position, column width and source
 // tile offset. Ask the browser once at resize how it maps each axis, then
 // replay those mappings from prebuilt tile pixels every frame.
-function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Array, w: number, h: number, width: number, height: number) {
+function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Array, w: number, h: number, width: number, height: number, slots: number) {
+  if (w > 4095 || h > 4095) return undefined
   const widths: number[] = []
   const widthClass = new Uint8Array(columns)
   for (let col = 0; col < columns; col++) {
@@ -190,13 +192,21 @@ function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Arra
       dpen.drawImage(test, 0, 0, w, h, 0, y, dw, dh)
       const out = new Uint32Array(dpen.getImageData(0, y, dw, dh).data.buffer)
       const base = (row * widths.length + wi) * h
-      for (let yy = 0; yy < dh; yy++) rowMaps[base + yy] = (out[yy * dw] >> 12) & 4095
+      let previous = -1
+      for (let yy = 0; yy < dh; yy++) {
+        const value = out[yy * dw]
+        if ((value >>> 24) !== 255) return undefined
+        const sx = value & 4095, sy = (value >> 12) & 4095
+        if (value !== ((0xff000000 | (sy << 12) | sx) >>> 0) || sx >= w || sy >= h || sy < previous) return undefined
+        previous = sy
+        rowMaps[base + yy] = sy
+      }
+      if (previous !== h - 1) return undefined
     }
   }
 
   // Horizontal mapping also depends on the source tile offset within the
   // strip, so probe each tile slot once across all columns and rows.
-  const slots = Math.max(glyphTiles.length, letterTiles.length)
   const across = document.createElement('canvas')
   across.width = w * slots
   across.height = h
@@ -220,16 +230,31 @@ function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Arra
     }
     const out = new Uint32Array(ppen.getImageData(0, 0, width, 1).data.buffer)
     const base = slot * width
-    for (let x = 0; x < width; x++) colMaps[base + x] = out[x] & 4095
+    for (let col = 0; col < columns; col++) {
+      const x = xs[col], dw = xs[col + 1] - x
+      if (dw <= 0) continue
+      let previous = -1
+      for (let xx = 0; xx < dw; xx++) {
+        const value = out[x + xx]
+        if ((value >>> 24) !== 255) return undefined
+        const sx = value & 4095
+        if (value !== ((0xff000000 | sx) >>> 0) || sx >= w || sx < previous) return undefined
+        previous = sx
+        colMaps[base + x + xx] = sx
+      }
+      if (previous !== w - 1) return undefined
+    }
   }
   probe.width = 0
   probe.height = 0
   return { colMaps, rowMaps, widthClass, widthCount: widths.length }
 }
 
-function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, columns: number, rows: number, budget: number) {
+type Draw = (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => void
+
+function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, columns: number, rows: number, hue: string, original: boolean, budget: number, fallback: () => Draw): Draw {
   const compose = composer(columns, rows)
-  const sampleColour = colourSampler(columns, rows)
+  const sampleColour = original ? colourSampler(columns, rows) : undefined
   const shown = new Uint8Array(columns * rows)
   const shownColour = new Uint32Array(columns * rows)
   const xs = new Int32Array(columns + 1)
@@ -237,6 +262,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
   const strips = new StripCache<PixelStrip>(budget, strip => strip.width * strip.height * 4)
   let maskStrip: HTMLCanvasElement | undefined
   let letterStrip: PixelStrip | undefined
+  let monoStrip: PixelStrip | undefined
   let frameData: ImageData | undefined
   let frame32: Uint32Array | undefined
   let colMaps = new Uint16Array(0)
@@ -244,6 +270,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
   let widthClass = new Uint8Array(columns)
   let widthCount = 1
   let ready = false
+  let fallbackDraw: Draw | undefined
   let w = 1, h = 1
 
   function stripFor(colour: number) {
@@ -255,7 +282,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
     return created
   }
 
-  return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
+  function draw(frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) {
     const box = canvas.getBoundingClientRect()
     const width = Math.round(box.width * devicePixelRatio)
     const height = Math.round(box.height * devicePixelRatio)
@@ -265,12 +292,22 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
     for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
     for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
     if (!ready || width !== canvas.width || height !== canvas.height) {
+      const slots = original ? Math.max(glyphTiles.length, letterTiles.length) : tiles.length
+      const maps = sampleMaps(columns, rows, xs, ys, w, h, width, height, slots)
+      if (!maps) {
+        fallbackDraw = fallback()
+        fallbackDraw(frame, palette, marks)
+        return
+      }
       canvas.width = width
       canvas.height = height
-      strips.clear()
-      maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
-      letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h)
-      const maps = sampleMaps(columns, rows, xs, ys, w, h, width, height)
+      if (original) {
+        strips.clear()
+        maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
+        letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h)
+      } else {
+        monoStrip = pixelStrip(paintStrip(tiles, w, h, hue, false, pageBackground), w, h)
+      }
       colMaps = maps.colMaps
       rowMaps = maps.rowMaps
       widthClass = maps.widthClass
@@ -282,7 +319,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
       ready = true
     }
     const cells = compose(frame, palette, marks)
-    const rgb = sampleColour(frame, palette)
+    const rgb = original ? sampleColour!(frame, palette) : undefined
     const pixels = frame32!
     const image = frameData!
     const tileSize = w * h
@@ -292,13 +329,16 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
       for (let col = 0; col < columns; col++) {
         const i = row * columns + col
         const tile = cells[i]
-        const letter = tile !== 0 && isLetterTile[tile] === 1
         let colour = 0
-        if (tile && !letter) {
-          const at = i * 3
-          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at+1]] << 8) | quantised[rgb[at+2]]
-        }
-        if (tile === shown[i] && colour === shownColour[i]) continue
+        let letter = false
+        if (original) {
+          letter = tile !== 0 && isLetterTile[tile] === 1
+          if (tile && !letter) {
+            const at = i * 3
+            colour = (quantised[rgb![at]] << 16) | (quantised[rgb![at+1]] << 8) | quantised[rgb![at+2]]
+          }
+          if (tile === shown[i] && colour === shownColour[i]) continue
+        } else if (tile === shown[i]) continue
         const x = xs[col], right = xs[col + 1], dw = right - x
         if (!tile) {
           if (shown[i]) {
@@ -318,8 +358,8 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
         shown[i] = tile
         shownColour[i] = colour
         if (dw <= 0 || dh <= 0) continue
-        const slot = letter ? tile - letterStart : tile
-        const src = (letter ? letterStrip! : stripFor(colour)).pixels
+        const slot = original && letter ? tile - letterStart : tile
+        const src = original ? (letter ? letterStrip!.pixels : stripFor(colour).pixels) : monoStrip!.pixels
         const base = slot * tileSize
         const colBase = slot * width
         const rowBase = (row * widthCount + widthClass[col]) * h
@@ -357,13 +397,24 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
     if (dirtyRight > dirtyLeft && dirtyBottom > dirtyTop)
       ctx.putImageData(image, 0, 0, dirtyLeft, dirtyTop, dirtyRight - dirtyLeft, dirtyBottom - dirtyTop)
   }
+
+  return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
+    if (fallbackDraw) return fallbackDraw(frame, palette, marks)
+    try {
+      draw(frame, palette, marks)
+    } catch {
+      fallbackDraw = fallback()
+      fallbackDraw(frame, palette, marks)
+    }
+  }
 }
 
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
   const ctx = canvas.getContext('2d')!
-  if (original && typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function' && typeof ctx.getImageData === 'function')
-    return pixelRenderer(canvas, ctx, columns, rows, budget)
-  return canvasRenderer(canvas, ctx, columns, rows, hue, original, budget)
+  const fallback = () => canvasRenderer(canvas, ctx, columns, rows, hue, original, budget)
+  if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function' && typeof ctx.getImageData === 'function')
+    return pixelRenderer(canvas, ctx, columns, rows, hue, original, budget, fallback)
+  return fallback()
 }
 
 function canvasRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, columns: number, rows: number, hue: string, original: boolean, budget: number) {
