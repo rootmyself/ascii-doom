@@ -122,6 +122,9 @@ function rasterCanvas(exposePixels = true) {
         }
       }
     }
+    // Simulate a shield that leaves coordinate probes alone (their reads are
+    // narrow) but flips one bit on full-height, atlas-width readback.
+    if (readback === 'atlas' && sw >= 32 && sh === height && out.length > 0) out[0] ^= 1
     return out
   }
 
@@ -347,6 +350,52 @@ test('pixel renderer matches drawImage path through frames, clearing, resize and
     newDraw(resized2.frame, resized2.palette, resized2.marks)
     assertPixelsSame(oldCanvas, newCanvas, `${original ? 'original' : 'mono'} second resize`)
   }
+})
+
+test('one-bit atlas readback corruption with clean probes falls back', () => {
+  // Clean probes and a clean first frame, then only atlas readback changes.
+  readback = 'normal'
+  globalThis.devicePixelRatio = 1
+  const oldCanvas = rasterCanvas(false)
+  const newCanvas = rasterCanvas(true)
+  oldCanvas.view.width = newCanvas.view.width = 219
+  oldCanvas.view.height = newCanvas.view.height = 137
+  const oldDraw = renderer(oldCanvas, 80, 25, '#f3f3f3', true)
+  const newDraw = renderer(newCanvas, 80, 25, '#f3f3f3', true)
+  const first = makeScene(20, pixelMarks)
+  oldDraw(first.frame, first.palette, first.marks)
+  newDraw(first.frame, first.palette, first.marks)
+  assertPixelsSame(oldCanvas, newCanvas, 'clean first frame')
+  const putsBefore = newCanvas.stats.putImageData
+  assert.ok(putsBefore > 0, 'first frame should use the fast path')
+
+  // Alter atlas readback by one bit and force a new colour strip to be built.
+  readback = 'atlas'
+  const palette = Uint8Array.from(first.palette)
+  palette.set([210, 40, 180, 255], 4)
+  oldDraw(first.frame, palette, first.marks)
+  newDraw(first.frame, palette, first.marks)
+  assertPixelsSame(oldCanvas, newCanvas, 'atlas readback after clean probes')
+  assert.equal(newCanvas.stats.putImageData, putsBefore, 'fast path must fall back before drawing')
+  readback = 'normal'
+})
+
+test('one-bit atlas readback corruption before first frame falls back', () => {
+  readback = 'atlas'
+  globalThis.devicePixelRatio = 1
+  const oldCanvas = rasterCanvas(false)
+  const newCanvas = rasterCanvas(true)
+  oldCanvas.view.width = newCanvas.view.width = 219
+  oldCanvas.view.height = newCanvas.view.height = 137
+  const oldDraw = renderer(oldCanvas, 80, 25, '#f3f3f3', true)
+  const newDraw = renderer(newCanvas, 80, 25, '#f3f3f3', true)
+  const scene = makeScene(21, pixelMarks)
+  oldDraw(scene.frame, scene.palette, scene.marks)
+  newDraw(scene.frame, scene.palette, scene.marks)
+  assertPixelsSame(oldCanvas, newCanvas, 'altered atlas readback with clean probes')
+  assert.equal(newCanvas.stats.putImageData, 0, 'wide readback check must fall back')
+  assert.ok(newCanvas.stats.drawImage > 0, 'fallback drawImage path should run')
+  readback = 'normal'
 })
 
 test('invalid or throwing probe readback falls back to drawImage output', () => {
