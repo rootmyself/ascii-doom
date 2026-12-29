@@ -1,7 +1,7 @@
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { renderer } from './render.ts'
-import { clock, grids, themes, settings } from './session.ts'
+import { clock, grids, themes, settings, originalTheme } from './session.ts'
 
 const canvas = document.querySelector('canvas')!
 const panel = document.querySelector('section')!
@@ -28,10 +28,10 @@ function configure() {
   const [name, hue] = themes[prefs.theme]
   document.documentElement.style.setProperty('--ink', hue)
   document.querySelector('output')!.textContent = `${columns}×${rows}  ${name}`
-  draw = renderer(canvas, columns, rows, hue)
+  draw = renderer(canvas, columns, rows, hue, name === originalTheme)
   try {
     localStorage.setItem('grid', String(prefs.grid))
-    localStorage.setItem('theme', String(prefs.theme))
+    localStorage.setItem('theme', name)
   } catch { /* 현재 세션에만 적용한다. */ }
 }
 
