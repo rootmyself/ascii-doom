@@ -166,6 +166,36 @@ extern  boolean setsizeneeded;
 extern  int             showMessages;
 void R_ExecuteSetViewSize (void);
 
+// ascii-doom: the melt wipe advances one step per host tick instead of
+// blocking in a do/while loop with I_Sleep. Game tics do not run while
+// wipe_in_progress is true; the host calls D_WipeTick to advance it.
+static boolean wipe_in_progress = false;
+
+boolean D_WipeInProgress(void)
+{
+    return wipe_in_progress;
+}
+
+static boolean D_AdvanceWipe(void)
+{
+    boolean done;
+
+    done = wipe_ScreenWipe(wipe_Melt
+                           , 0, 0, SCREENWIDTH, SCREENHEIGHT, 1);
+    I_UpdateNoBlit ();
+    M_Drawer ();                            // menu is drawn even on top of wipes
+    I_FinishUpdate ();                      // page flip or blit buffer
+    wipe_in_progress = !done;
+    return wipe_in_progress;
+}
+
+boolean D_WipeTick(void)
+{
+    if (!wipe_in_progress)
+        return false;
+    return D_AdvanceWipe();
+}
+
 void D_Display (void)
 {
     static  boolean		viewactivestate = false;
@@ -174,16 +204,18 @@ void D_Display (void)
     static  boolean		fullscreen = false;
     static  gamestate_t		oldgamestate = -1;
     static  int			borderdrawcount;
-    int				nowtime;
-    int				tics;
-    int				wipestart;
     int				y;
-    boolean			done;
     boolean			wipe;
     boolean			redrawsbar;
 
     if (nodrawers)
     	return;                    // for comparative timing / profiling
+
+    if (wipe_in_progress)
+    {
+        D_AdvanceWipe();
+        return;
+    }
 		
     redrawsbar = false;
     
@@ -308,24 +340,10 @@ void D_Display (void)
     // wipe update
     wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
 
-    wipestart = I_GetTime () - 1;
-
-    do
-    {
-	do
-	{
-	    nowtime = I_GetTime ();
-	    tics = nowtime - wipestart;
-            I_Sleep(1);
-	} while (tics <= 0);
-        
-	wipestart = nowtime;
-	done = wipe_ScreenWipe(wipe_Melt
-			       , 0, 0, SCREENWIDTH, SCREENHEIGHT, tics);
-	I_UpdateNoBlit ();
-	M_Drawer ();                            // menu is drawn even on top of wipes
-	I_FinishUpdate ();                      // page flip or blit buffer
-    } while (!done);
+    // ascii-doom: start the wipe and advance a single step now; the host
+    // advances the remaining steps with D_WipeTick between game tics.
+    wipe_in_progress = true;
+    D_AdvanceWipe();
 }
 
 //
