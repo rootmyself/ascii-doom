@@ -131,6 +131,8 @@ void V_SetPatchClipCallback(vpatchclipfunc_t func)
     patchclip_callback = func;
 }
 
+extern byte ad_markbuffer[];	// ascii-doom: r_draw.c
+
 //
 // V_DrawPatch
 // Masks a column based masked pic to the screen. 
@@ -145,6 +147,7 @@ void V_DrawPatch(int x, int y, patch_t *patch)
     byte *dest;
     byte *source;
     int w;
+    boolean onscreen = dest_screen == I_VideoBuffer;	// ascii-doom
 
     y -= SHORT(patch->topoffset);
     x -= SHORT(patch->leftoffset);
@@ -187,6 +190,9 @@ void V_DrawPatch(int x, int y, patch_t *patch)
             while (count--)
             {
                 *dest = *source++;
+                // ascii-doom: menu, HUD and pause pixels hide the view's marks
+                if (onscreen)
+                    ad_markbuffer[dest - I_VideoBuffer] = 0;
                 dest += SCREENWIDTH;
             }
             column = (column_t *)((byte *)column + column->length + 4);

@@ -23,6 +23,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>	// ascii-doom: int64_t
 
 #include "i_system.h"
 
@@ -196,8 +197,185 @@ R_RenderMaskedSegRange
 #define HEIGHTBITS		12
 #define HEIGHTUNIT		(1<<HEIGHTBITS)
 
+// ascii-doom: wall outlines and locked-door marks for the ASCII renderer.
+int		ad_segx1;
+int		ad_segx2;
+
+// Whether the first and last column of the range being drawn are real wall
+// corners, for the upper (or one-sided) and the lower tier.
+static boolean	ad_leftupper, ad_leftlower;
+static boolean	ad_rightupper, ad_rightlower;
+static int	ad_firstx;
+
+
+static int AD_LineMark (const line_t* line)
+{
+    // Same groups as EV_DoLockedDoor, EV_VerticalDoor.
+    switch (line->special)
+    {
+      case 26: case 32: case 99: case 133:
+	return AD_MARK_BLUEDOOR;
+      case 27: case 34: case 136: case 137:
+	return AD_MARK_YELLOWDOOR;
+      case 28: case 33: case 134: case 135:
+	return AD_MARK_REDDOOR;
+    }
+    return 0;
+}
+
+
+static int AD_TextureMark (int texture)
+{
+    static char* const	names[6] = { "DOORRED", "DOORBLU", "DOORYEL",
+				     "DOORRED2", "DOORBLU2", "DOORYEL2" };
+    static int		numbers[6];
+    static boolean	loaded;
+    int			i;
+
+    if (!loaded)
+    {
+	// -1 when the WAD lacks the texture, which matches nothing.
+	for (i=0 ; i<6 ; i++)
+	    numbers[i] = R_CheckTextureNumForName (names[i]);
+	loaded = true;
+    }
+
+    for (i=0 ; i<6 ; i++)
+	if (texture == numbers[i])
+	    return AD_MARK_REDDOOR + i%3;
+    return 0;
+}
+
+
+// Height where the upper tier ends and where the lower tier ends.
+// A one-sided wall counts as an upper tier reaching the floor.
+static void
+AD_Tiers
+( const sector_t*	front,
+  const sector_t*	back,
+  fixed_t*		upper,
+  fixed_t*		lower )
+{
+    *upper = *lower = front->floorheight;
+    if (!back)
+	return;
+    if (back->ceilingheight > *upper)
+	*upper = back->ceilingheight;
+    if (*upper > front->ceilingheight)
+	*upper = front->ceilingheight;
+    if (back->floorheight > *lower)
+	*lower = back->floorheight;
+}
+
+
+// Decide whether the wall visibly ends at this seg vertex. BSP splits are not
+// ends, and neither is a joint with a line that continues it unchanged.
+static void
+AD_FindCorner
+( const vertex_t*	v,
+  boolean*		upper,
+  boolean*		lower )
+{
+    int			i;
+    int			side;
+    boolean		same;
+    const line_t*	line;
+    const sector_t*	front;
+    const sector_t*	back;
+    fixed_t		top, bottom;
+    fixed_t		othertop, otherbottom;
+
+    *upper = *lower = false;
+    if (v != linedef->v1 && v != linedef->v2)
+	return;
+
+    *upper = *lower = true;
+    AD_Tiers (frontsector, backsector, &top, &bottom);
+
+    for (i=0, line=lines ; i<numlines ; i++, line++)
+    {
+	if (line == linedef || (line->v1 != v && line->v2 != v))
+	    continue;
+	if ((int64_t)line->dx*linedef->dy != (int64_t)line->dy*linedef->dx)
+	    continue;
+
+	// Compare the side of that line which faces the same way as this seg.
+	same = (int64_t)line->dx*linedef->dx
+	     + (int64_t)line->dy*linedef->dy > 0;
+	side = sidedef != &sides[linedef->sidenum[0]];
+	if (!same)
+	    side ^= 1;
+	front = side ? line->backsector : line->frontsector;
+	back = side ? line->frontsector : line->backsector;
+	if (!front)
+	    continue;
+
+	AD_Tiers (front, back, &othertop, &otherbottom);
+	if (front->ceilingheight == frontsector->ceilingheight
+	    && othertop == top)
+	    *upper = false;
+	if (front->floorheight == frontsector->floorheight
+	    && otherbottom == bottom)
+	    *lower = false;
+    }
+}
+
+
+static int AD_SlopeEdge (fixed_t step, int flat)
+{
+    // Steps are per column, which is two pixels wide in low detail.
+    step >>= detailshift;
+
+    if (abs(step) < HEIGHTUNIT*6/10)
+	return flat;
+    if (abs(step) > HEIGHTUNIT*6)
+	return AD_EDGE_VERTICAL;
+    return step < 0 ? AD_EDGE_RISING : AD_EDGE_FALLING;
+}
+
+
+// Outline one drawn wall column. yl..yh are the drawn rows; top and bottom are
+// the unclipped tier ends, so an end hidden by a nearer wall gets no outline.
+static void
+AD_OutlineTier
+( int		yl,
+  int		yh,
+  fixed_t	top,
+  fixed_t	topslope,
+  fixed_t	bottom,
+  fixed_t	bottomslope,
+  boolean	left,
+  boolean	right )
+{
+    int		y;
+    int		truetop = (top+HEIGHTUNIT-1)>>HEIGHTBITS;
+    int		truebottom = bottom>>HEIGHTBITS;
+
+    // Distant steps are only a few rows tall: outlining both ends would
+    // leave nothing of the wall itself.
+    if (truetop == yl && truebottom - truetop >= 2)
+	AD_MarkEdge (rw_x, yl, AD_SlopeEdge (topslope, AD_EDGE_FLAT));
+    if (truebottom == yh && truebottom - truetop >= 8)
+	AD_MarkEdge (rw_x, yh, AD_SlopeEdge (bottomslope, AD_EDGE_BOTTOM));
+
+    left = left && rw_x == ad_firstx;
+    right = right && rw_x == rw_stopx-1;
+    if (!left && !right)
+	return;
+
+    // Two walls meeting in a corner share one line.
+    for (y=yl ; y<=yh ; y++)
+	if (!(left && rw_x > 0
+	      && AD_EdgeAt (rw_x-1, y) == AD_EDGE_VERTICAL)
+	    && !(right && rw_x < viewwidth-1
+		 && AD_EdgeAt (rw_x+1, y) == AD_EDGE_VERTICAL))
+	    AD_MarkEdge (rw_x, y, AD_EDGE_VERTICAL);
+}
+
+
 void R_RenderSegLoop (void)
 {
+    int			linemark = AD_LineMark (linedef);	// ascii-doom
     angle_t		angle;
     unsigned		index;
     int			yl;
@@ -281,7 +459,10 @@ void R_RenderSegLoop (void)
 	    dc_yh = yh;
 	    dc_texturemid = rw_midtexturemid;
 	    dc_source = R_GetColumn(midtexture,texturecolumn);
+	    ad_mark = linemark ? linemark : AD_TextureMark (midtexture);	// ascii-doom
 	    colfunc ();
+	    AD_OutlineTier (yl, yh, topfrac, topstep, bottomfrac, bottomstep,
+			    ad_leftupper, ad_rightupper);	// ascii-doom
 	    ceilingclip[rw_x] = viewheight;
 	    floorclip[rw_x] = -1;
 	}
@@ -303,7 +484,11 @@ void R_RenderSegLoop (void)
 		    dc_yh = mid;
 		    dc_texturemid = rw_toptexturemid;
 		    dc_source = R_GetColumn(toptexture,texturecolumn);
+		    ad_mark = linemark ? linemark : AD_TextureMark (toptexture);	// ascii-doom
 		    colfunc ();
+		    AD_OutlineTier (yl, mid, topfrac, topstep,
+				    pixhigh-pixhighstep, pixhighstep,
+				    ad_leftupper, ad_rightupper);	// ascii-doom
 		    ceilingclip[rw_x] = mid;
 		}
 		else
@@ -333,7 +518,11 @@ void R_RenderSegLoop (void)
 		    dc_texturemid = rw_bottomtexturemid;
 		    dc_source = R_GetColumn(bottomtexture,
 					    texturecolumn);
+		    ad_mark = linemark ? linemark : AD_TextureMark (bottomtexture);	// ascii-doom
 		    colfunc ();
+		    AD_OutlineTier (mid, yh, pixlow-pixlowstep, pixlowstep,
+				    bottomfrac, bottomstep,
+				    ad_leftlower, ad_rightlower);	// ascii-doom
 		    floorclip[rw_x] = mid;
 		}
 		else
@@ -358,6 +547,7 @@ void R_RenderSegLoop (void)
 	topfrac += topstep;
 	bottomfrac += bottomstep;
     }
+    ad_mark = 0;	// ascii-doom
 }
 
 
@@ -707,6 +897,14 @@ R_StoreWallRange
     
     if (markfloor)
 	floorplane = R_CheckPlane (floorplane, rw_x, rw_stopx-1);
+
+    // ascii-doom: seg v1 is the left end on screen, v2 the right end.
+    ad_firstx = start;
+    ad_leftupper = ad_leftlower = ad_rightupper = ad_rightlower = false;
+    if (start == ad_segx1)
+	AD_FindCorner (curline->v1, &ad_leftupper, &ad_leftlower);
+    if (stop == ad_segx2)
+	AD_FindCorner (curline->v2, &ad_rightupper, &ad_rightlower);
 
     R_RenderSegLoop ();
 

@@ -530,6 +530,18 @@ unsigned char *ad_framebuffer(void)
     return I_VideoBuffer;
 }
 
+// ad_marks(): one byte per framebuffer pixel saying what the pixel shows, or
+// NULL when ad_framebuffer() is. Layout: ad_markbuffer in r_draw.c.
+extern unsigned char ad_markbuffer[];
+
+EMSCRIPTEN_KEEPALIVE
+unsigned char *ad_marks(void)
+{
+    if (!g_started)
+        return NULL;
+    return ad_markbuffer;
+}
+
 // ad_palette(): pointer to 256 RGBA entries (1024 bytes) for the active
 // palette including gamma and damage/pickup tints. Re-derive the heap view
 // from the module's current HEAPU8 before reading; growth detaches old views.

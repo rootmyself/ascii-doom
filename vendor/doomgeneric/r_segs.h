@@ -20,6 +20,10 @@
 #ifndef __R_SEGS__
 #define __R_SEGS__
 
+// ascii-doom: first and last column of the seg being added, set by R_AddLine;
+// -1 when that end lies outside the view.
+extern int	ad_segx1;
+extern int	ad_segx2;
 
 
 

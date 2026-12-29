@@ -140,6 +140,13 @@ export class Engine {
     return M.HEAPU8.subarray(ptr, ptr + FRAMEBUFFER_BYTES);
   }
 
+  marks() {
+    const M = this.M;
+    const ptr = M._ad_marks();
+    assert.ok(ptr, 'ad_marks returned NULL');
+    return M.HEAPU8.subarray(ptr, ptr + FRAMEBUFFER_BYTES);
+  }
+
   framebufferHash() {
     return createHash('sha256').update(this.framebuffer()).digest('hex');
   }
@@ -170,6 +177,50 @@ export class Engine {
     this.keyOk(false, doomkey);
     this.tickExpectOk();
   }
+}
+
+// E1M1 has neither keys nor locked doors. Return a copy of the WAD, in memory
+// only, whose E1M1 lumps were edited through the given callback.
+export function patchE1M1(edit) {
+  const wad = Buffer.from(wadBytes);
+  const count = wad.readInt32LE(4);
+  const directory = wad.readInt32LE(8);
+  const lumps = {};
+  for (let i = 0, inside = false; i < count; i++) {
+    const at = directory + i * 16;
+    const name = wad.toString('latin1', at + 8, at + 16).replace(/\0.*$/, '');
+    if (name === 'E1M2') break;
+    if (inside) lumps[name] = wad.subarray(wad.readInt32LE(at), wad.readInt32LE(at) + wad.readInt32LE(at + 4));
+    if (name === 'E1M1') inside = true;
+  }
+  const texture = (side, offset, name) => {
+    lumps.SIDEDEFS.fill(0, side * 30 + offset, side * 30 + offset + 8);
+    lumps.SIDEDEFS.write(name, side * 30 + offset, 'latin1');
+  };
+  edit({
+    thing(index, { x, y, angle, type }) {
+      const at = index * 10;
+      if (x !== undefined) lumps.THINGS.writeInt16LE(x, at);
+      if (y !== undefined) lumps.THINGS.writeInt16LE(y, at + 2);
+      if (angle !== undefined) lumps.THINGS.writeInt16LE(angle, at + 4);
+      if (type !== undefined) lumps.THINGS.writeInt16LE(type, at + 6);
+    },
+    special(line, value) {
+      lumps.LINEDEFS.writeInt16LE(value, line * 14 + 6);
+    },
+    // Lower the ceiling behind a two-sided line to its floor, as a closed door.
+    closeDoor(line, name) {
+      const front = lumps.LINEDEFS.readUInt16LE(line * 14 + 10);
+      const back = lumps.LINEDEFS.readUInt16LE(line * 14 + 12);
+      const sector = lumps.SIDEDEFS.readUInt16LE(back * 30 + 28) * 26;
+      lumps.SECTORS.writeInt16LE(lumps.SECTORS.readInt16LE(sector), sector + 2);
+      texture(front, 4, name);
+    },
+    middle(line, name) {
+      texture(lumps.LINEDEFS.readUInt16LE(line * 14 + 10), 20, name);
+    },
+  });
+  return wad;
 }
 
 export async function newModule() {

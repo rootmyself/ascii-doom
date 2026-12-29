@@ -93,6 +93,30 @@ void	R_InitTranslationTables (void);
 
 
 
+// ascii-doom: mark buffer for the ASCII renderer. Layout is documented at
+// ad_markbuffer in r_draw.c.
+#define AD_MARK_ENEMY		1
+#define AD_MARK_ITEM		2
+#define AD_MARK_REDKEY		3
+#define AD_MARK_BLUEKEY		4
+#define AD_MARK_YELLOWKEY	5
+#define AD_MARK_REDDOOR		6
+#define AD_MARK_BLUEDOOR	7
+#define AD_MARK_YELLOWDOOR	8
+
+#define AD_EDGE_FLAT		0x10
+#define AD_EDGE_RISING		0x20
+#define AD_EDGE_FALLING		0x30
+#define AD_EDGE_VERTICAL	0x40
+#define AD_EDGE_BOTTOM		0x50
+
+extern byte		ad_markbuffer[];
+extern byte		ad_mark;
+
+void	AD_MarkEdge (int x, int y, int edge);
+int	AD_EdgeAt (int x, int y);
+
+
 // Rendering function.
 void R_FillBackScreen (void);
 

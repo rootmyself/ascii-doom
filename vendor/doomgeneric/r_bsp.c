@@ -28,6 +28,7 @@
 #include "r_main.h"
 #include "r_plane.h"
 #include "r_things.h"
+#include "r_segs.h"	// ascii-doom: ad_segx1, ad_segx2
 
 // State.
 #include "doomstat.h"
@@ -309,6 +310,10 @@ void R_AddLine (seg_t*	line)
     // Does not cross a pixel?
     if (x1 == x2)
 	return;				
+
+    // ascii-doom: columns where the wall really ends, -1 at the view edge.
+    ad_segx1 = angle1 == (clipangle+ANG90)>>ANGLETOFINESHIFT ? -1 : x1;
+    ad_segx2 = angle2 == (ANG90-clipangle)>>ANGLETOFINESHIFT ? -1 : x2-1;
 	
     backsector = line->backsector;
 

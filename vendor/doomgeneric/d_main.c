@@ -208,6 +208,10 @@ void D_Display (void)
     boolean			wipe;
     boolean			redrawsbar;
 
+    // ascii-doom: marks describe this frame only. Whatever is not drawn as
+    // level view below (wipes, automap, title, intermission) stays unmarked.
+    memset (ad_markbuffer, 0, SCREENWIDTH*SCREENHEIGHT);
+
     if (nodrawers)
     	return;                    // for comparative timing / profiling
 
@@ -343,6 +347,7 @@ void D_Display (void)
     // ascii-doom: start the wipe and advance a single step now; the host
     // advances the remaining steps with D_WipeTick between game tics.
     wipe_in_progress = true;
+    memset (ad_markbuffer, 0, SCREENWIDTH*SCREENHEIGHT);	// ascii-doom
     D_AdvanceWipe();
 }
 

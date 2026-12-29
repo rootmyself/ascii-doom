@@ -368,6 +368,9 @@ typedef struct vissprite_s
     lighttable_t*	colormap;
    
     int			mobjflags;
+
+    // ascii-doom: AD_MARK_* stored for this sprite's pixels, 0 for none
+    byte		mark;
     
 } vissprite_t;
 

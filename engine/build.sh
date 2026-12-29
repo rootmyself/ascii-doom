@@ -44,7 +44,7 @@ C_FILES+=("$ROOT/engine/platform_web.c")
   -sINITIAL_MEMORY=33554432 \
   -sSTACK_SIZE=1048576 \
   -sFILESYSTEM=1 \
-  -sEXPORTED_FUNCTIONS='_ad_start,_ad_tick,_ad_framebuffer,_ad_palette,_ad_key,_ad_mouse,_ad_state,_ad_status,_ad_message,_malloc,_free' \
+  -sEXPORTED_FUNCTIONS='_ad_start,_ad_tick,_ad_framebuffer,_ad_marks,_ad_palette,_ad_key,_ad_mouse,_ad_state,_ad_status,_ad_message,_malloc,_free' \
   -sEXPORTED_RUNTIME_METHODS='FS,stringToUTF8,lengthBytesUTF8,UTF8ToString,HEAPU8,HEAP32,HEAPU32' \
   -o "$OUT_DIR/doom.mjs" \
   "${C_FILES[@]}"

@@ -418,6 +418,7 @@ R_DrawVisSprite
     frac = vis->startfrac;
     spryscale = vis->scale;
     sprtopscreen = centeryfrac - FixedMul(dc_texturemid,spryscale);
+    ad_mark = vis->mark;	// ascii-doom
 	
     for (dc_x=vis->x1 ; dc_x<=vis->x2 ; dc_x++, frac += vis->xiscale)
     {
@@ -431,9 +432,43 @@ R_DrawVisSprite
 	R_DrawMaskedColumn (column);
     }
 
+    ad_mark = 0;	// ascii-doom
     colfunc = basecolfunc;
 }
 
+
+
+// ascii-doom: how the ASCII renderer should highlight a thing.
+static byte AD_ThingMark (const mobj_t* thing)
+{
+    // Spectres stay as hard to see as in the original.
+    if (thing->flags & MF_SHADOW)
+	return 0;
+
+    if (thing->flags & MF_SPECIAL)
+	switch (thing->sprite)
+	{
+	  case SPR_RKEY: case SPR_RSKU:
+	    return AD_MARK_REDKEY;
+	  case SPR_BKEY: case SPR_BSKU:
+	    return AD_MARK_BLUEKEY;
+	  case SPR_YKEY: case SPR_YSKU:
+	    return AD_MARK_YELLOWKEY;
+	  default:
+	    return AD_MARK_ITEM;
+	}
+
+    // Not MF_COUNTKILL: barrels and lost souls lack it.
+    if ((thing->flags & (MF_SHOOTABLE|MF_CORPSE)) == MF_SHOOTABLE
+	&& !thing->player)
+	return AD_MARK_ENEMY;
+
+    // Compare pointers only: the shooter may already have been freed.
+    if ((thing->flags & MF_MISSILE) && thing->target != viewplayer->mo)
+	return AD_MARK_ENEMY;
+
+    return 0;
+}
 
 
 //
@@ -541,6 +576,7 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;
+    vis->mark = AD_ThingMark (thing);	// ascii-doom
     vis->scale = xscale<<detailshift;
     vis->gx = thing->x;
     vis->gy = thing->y;
@@ -684,6 +720,7 @@ void R_DrawPSprite (pspdef_t* psp)
     // store information in a vissprite
     vis = &avis;
     vis->mobjflags = 0;
+    vis->mark = 0;	// ascii-doom: the weapon is never highlighted
     vis->texturemid = (BASEYCENTER<<FRACBITS)+FRACUNIT/2-(psp->sy-spritetopoffset[lump]);
     vis->x1 = x1 < 0 ? 0 : x1;
     vis->x2 = x2 >= viewwidth ? viewwidth-1 : x2;	

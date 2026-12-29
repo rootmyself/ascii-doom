@@ -21,6 +21,8 @@
 
 
 
+#include <string.h>	// ascii-doom: memset
+
 #include "doomdef.h"
 #include "deh_main.h"
 
@@ -75,6 +77,62 @@ byte		translations[3][256];
 static byte *background_buffer = NULL;
 
 
+// ascii-doom: one mark byte per framebuffer pixel, for the ASCII renderer.
+// Layout (mirrored in web/ascii.ts):
+//   bits 0-3, what the pixel shows (AD_MARK_*):
+//     0 scene, 1 enemy/barrel/enemy missile, 2 item,
+//     3 red key, 4 blue key, 5 yellow key,
+//     6 red-locked door, 7 blue-locked door, 8 yellow-locked door
+//   bits 4-6, wall outline through the pixel (AD_EDGE_*):
+//     0 none, 1 flat top '-', 2 rising '/', 3 falling '\',
+//     4 vertical '|', 5 flat bottom '_'
+// Every drawer below stores ad_mark for each pixel it writes, zero included,
+// so a nearer wall, floor or sprite always replaces what was behind it.
+// Drawing only: nothing in the game reads this buffer.
+byte		ad_markbuffer[SCREENWIDTH*SCREENHEIGHT];
+byte		ad_mark;
+
+static void AD_MarkColumn (const byte* dest, int count)
+{
+    byte*	mark = ad_markbuffer + (dest - I_VideoBuffer);
+
+    do
+    {
+	*mark = ad_mark;
+	mark += SCREENWIDTH;
+    } while (count--);
+}
+
+static void AD_MarkSpan (const byte* dest, int length)
+{
+    memset (ad_markbuffer + (dest - I_VideoBuffer), ad_mark, length);
+}
+
+// ascii-doom: add an outline to a view pixel, keeping its category.
+// x is a view column (doubled here in low detail).
+void AD_MarkEdge (int x, int y, int edge)
+{
+    byte*	mark;
+
+    if (y < 0 || y >= viewheight)
+	return;
+
+    mark = ad_markbuffer + (ylookup[y] - I_VideoBuffer)
+	 + columnofs[x << detailshift];
+    mark[0] = (mark[0] & 15) | edge;
+    if (detailshift)
+	mark[1] = (mark[1] & 15) | edge;
+}
+
+int AD_EdgeAt (int x, int y)
+{
+    if (y < 0 || y >= viewheight)
+	return 0;
+    return ad_markbuffer[(ylookup[y] - I_VideoBuffer)
+			 + columnofs[x << detailshift]] & 0x70;
+}
+
+
 //
 // R_DrawColumn
 // Source is the top of the column to scale.
@@ -123,6 +181,7 @@ void R_DrawColumn (void)
     // Use ylookup LUT to avoid multiply with ScreenWidth.
     // Use columnofs LUT for subwindows? 
     dest = ylookup[dc_yl] + columnofs[dc_x];  
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
 
     // Determine scaling,
     //  which is the only mapping to be done.
@@ -235,6 +294,8 @@ void R_DrawColumnLow (void)
     
     dest = ylookup[dc_yl] + columnofs[x];
     dest2 = ylookup[dc_yl] + columnofs[x+1];
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
+    AD_MarkColumn (dest2, count);	// ascii-doom
     
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep;
@@ -311,6 +372,7 @@ void R_DrawFuzzColumn (void)
 #endif
     
     dest = ylookup[dc_yl] + columnofs[dc_x];
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
 
     // Looks familiar.
     fracstep = dc_iscale; 
@@ -377,6 +439,8 @@ void R_DrawFuzzColumnLow (void)
     
     dest = ylookup[dc_yl] + columnofs[x];
     dest2 = ylookup[dc_yl] + columnofs[x+1];
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
+    AD_MarkColumn (dest2, count);	// ascii-doom
 
     // Looks familiar.
     fracstep = dc_iscale; 
@@ -445,6 +509,7 @@ void R_DrawTranslatedColumn (void)
 
 
     dest = ylookup[dc_yl] + columnofs[dc_x]; 
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
 
     // Looks familiar.
     fracstep = dc_iscale; 
@@ -495,6 +560,8 @@ void R_DrawTranslatedColumnLow (void)
 
     dest = ylookup[dc_yl] + columnofs[x]; 
     dest2 = ylookup[dc_yl] + columnofs[x+1]; 
+    AD_MarkColumn (dest, count);	// ascii-doom: mark follows the pixels
+    AD_MarkColumn (dest2, count);	// ascii-doom
 
     // Looks familiar.
     fracstep = dc_iscale; 
@@ -621,6 +688,7 @@ void R_DrawSpan (void)
 
     // We do not check for zero spans here?
     count = ds_x2 - ds_x1;
+    AD_MarkSpan (dest, count + 1);	// ascii-doom: mark follows the pixels
 
     do
     {
@@ -748,6 +816,7 @@ void R_DrawSpanLow (void)
     ds_x2 <<= 1;
 
     dest = ylookup[ds_y] + columnofs[ds_x1];
+    AD_MarkSpan (dest, (count + 1) * 2);	// ascii-doom
 
     do
     {
