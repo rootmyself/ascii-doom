@@ -133,11 +133,58 @@ export class StripCache<T> {
 }
 
 type PixelStrip = { width: number, height: number, pixels: Uint32Array }
+type ReadbackPattern = { canvas: HTMLCanvasElement, expected: Uint8ClampedArray }
+
+function readbackPattern(width: number, height: number): ReadbackPattern {
+  const source = document.createElement('canvas')
+  source.width = width
+  source.height = height
+  const spen = source.getContext('2d')!
+  const image = spen.createImageData(width, height)
+  const expected = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0, at = 0; i < width * height; i++, at += 4) {
+    expected[at] = (i * 37 + 11) & 255
+    expected[at + 1] = (i * 73 + 59) & 255
+    expected[at + 2] = (i * 109 + 97) & 255
+    // Keep alpha opaque: premultiplied rounding on translucent colours can
+    // change RGB even without fingerprinting protection.
+    expected[at + 3] = 255
+  }
+  image.data.set(expected)
+  spen.putImageData(image, 0, 0)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const pen = canvas.getContext('2d')!
+  pen.imageSmoothingEnabled = false
+  pen.drawImage(source, 0, 0)
+  return { canvas, expected }
+}
+
+// A fingerprinting shield can leave coordinate probes clean but warp colour
+// readback. Checking a known wide pattern and re-reading a small canary before
+// each strip catches global/channel/value distortions and per-call flicker.
+// This is not perfect: a deterministic perturbation tied to specific atlas
+// pixels or content that leaves the wide pattern and repeated reads identical
+// can still slip through.
+function readbackMatches(pattern: ReadbackPattern) {
+  const pen = pattern.canvas.getContext('2d')!
+  const got = pen.getImageData(0, 0, pattern.canvas.width, pattern.canvas.height).data
+  if (got.length !== pattern.expected.length) return false
+  for (let i = 0; i < got.length; i++) if (got[i] !== pattern.expected[i]) return false
+  return true
+}
 
 // Store tiles one after another so a tile's w×h pixels are contiguous.
-function pixelStrip(strip: HTMLCanvasElement, w: number, h: number): PixelStrip {
+function pixelStrip(strip: HTMLCanvasElement, w: number, h: number, canary: ReadbackPattern): PixelStrip {
+  if (!readbackMatches(canary)) throw new Error('readback canary mismatch')
   const pen = strip.getContext('2d')!
-  const raw = new Uint32Array(pen.getImageData(0, 0, strip.width, strip.height).data.buffer)
+  const first = pen.getImageData(0, 0, strip.width, strip.height).data
+  const second = pen.getImageData(0, 0, strip.width, strip.height).data
+  const raw = new Uint32Array(first.buffer)
+  const repeat = new Uint32Array(second.buffer)
+  if (raw.length !== repeat.length) throw new Error('inconsistent strip readback')
+  for (let i = 0; i < raw.length; i++) if (raw[i] !== repeat[i]) throw new Error('inconsistent strip readback')
   const count = strip.width / w
   const pixels = new Uint32Array(raw.length)
   for (let tile = 0; tile < count; tile++) {
@@ -263,6 +310,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
   let maskStrip: HTMLCanvasElement | undefined
   let letterStrip: PixelStrip | undefined
   let monoStrip: PixelStrip | undefined
+  let canary: ReadbackPattern | undefined
   let frameData: ImageData | undefined
   let frame32: Uint32Array | undefined
   let colMaps = new Uint16Array(0)
@@ -277,7 +325,7 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
     const cached = strips.get(colour)
     if (cached) return cached
     const r = colour >> 16 & 255, g = colour >> 8 & 255, b = colour & 255
-    const created = pixelStrip(tintStrip(maskStrip!, w, h, `rgb(${r},${g},${b})`), w, h)
+    const created = pixelStrip(tintStrip(maskStrip!, w, h, `rgb(${r},${g},${b})`), w, h, canary!)
     strips.set(colour, created)
     return created
   }
@@ -299,14 +347,29 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
         fallbackDraw(frame, palette, marks)
         return
       }
+      const wide = readbackPattern(w * slots, h)
+      const wideClean = readbackMatches(wide)
+      wide.canvas.width = 0
+      wide.canvas.height = 0
+      if (!wideClean) {
+        fallbackDraw = fallback()
+        fallbackDraw(frame, palette, marks)
+        return
+      }
+      canary = readbackPattern(64, 4)
+      if (!readbackMatches(canary)) {
+        fallbackDraw = fallback()
+        fallbackDraw(frame, palette, marks)
+        return
+      }
       canvas.width = width
       canvas.height = height
       if (original) {
         strips.clear()
         maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
-        letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h)
+        letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h, canary)
       } else {
-        monoStrip = pixelStrip(paintStrip(tiles, w, h, hue, false, pageBackground), w, h)
+        monoStrip = pixelStrip(paintStrip(tiles, w, h, hue, false, pageBackground), w, h, canary)
       }
       colMaps = maps.colMaps
       rowMaps = maps.rowMaps
