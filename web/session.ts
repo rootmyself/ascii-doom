@@ -1,4 +1,4 @@
-export const grids = [[80,25], [120,40], [160,50], [240,75], [320,100]]
+export const grids = [[80,25], [120,40], [160,50], [240,75], [320,100], [320,150], [320,200]]
 export const originalTheme = '원색'
 export const themes = [['원색','#f3f3f3'], ['녹색','#73ff91'], ['호박색','#ffbe53'], ['흰색','#f3f3f3']]
 

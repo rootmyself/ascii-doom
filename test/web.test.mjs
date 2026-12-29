@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keyboard, binding } from '../web/input.ts'
-import { clock, settings, themes } from '../web/session.ts'
+import { clock, grids, settings, themes } from '../web/session.ts'
 import { launchEngine } from './helpers.mjs'
 
 test('shared movement survives release, repeats and menu changes', () => {
@@ -35,10 +35,18 @@ test('clock keeps fractional ticks and discards excess backlog', () => {
 })
 
 test('storage accepts only known grid indices and colour names', () => {
-  for (const bad of [null, '', ' ', '-1', '5', 'NaN', '1.5', '{}'])
+  for (const bad of [null, '', ' ', '-1', '7', 'NaN', '1.5', '{}'])
     assert.deepEqual(settings(bad,bad), {grid:3,theme:0})
-  assert.deepEqual(settings('4','원색'), {grid:4,theme:0})
+  for (let i = 0; i < grids.length; i++)
+    assert.deepEqual(settings(String(i),'원색'), {grid:i,theme:0})
   assert.deepEqual(settings('2','흰색'), {grid:2,theme:3})
+})
+
+test('dense grids append to the existing list without moving stored indices', () => {
+  assert.deepEqual(grids.slice(0, 5), [[80,25], [120,40], [160,50], [240,75], [320,100]])
+  assert.deepEqual(grids, [[80,25], [120,40], [160,50], [240,75], [320,100], [320,150], [320,200]])
+  assert.deepEqual(settings(null, null), {grid:3,theme:0})
+  assert.equal(grids[settings(null, null).grid].join('x'), '240x75')
 })
 
 test('original colours are first and default, and old theme indices keep their colour', () => {
