@@ -8,6 +8,9 @@ const oldDpr = globalThis.devicePixelRatio
 
 // Readback mode lets a test model canvas fingerprinting protection.
 let readback = 'normal'
+// Optional emulation of browsers whose drawImage sampling changes when the
+// destination canvas has the same small dimensions as the source strip.
+let samplingQuirk = false
 globalThis.devicePixelRatio = 1
 globalThis.document = {
   createElement(tag) {
@@ -225,8 +228,15 @@ function rasterCanvas(exposePixels = true) {
         for (let ox = 0; ox < dw; ox++) {
           const tx = Math.floor(dx + ox)
           if (tx < 0 || tx >= width) continue
-          const ix = Math.min(sw - 1, Math.max(0, Math.floor((ox + 0.5) * sw / dw)))
-          const from = ((sy + iy) * image.width + sx + ix) * 4
+          let ix = Math.min(sw - 1, Math.max(0, Math.floor((ox + 0.5) * sw / dw)))
+          let row = iy
+          if (samplingQuirk && (sw !== dw || sh !== dh) && (width === sw || height === sh)) {
+            // Alternate monotonic endpoint-preserving nearest mapping: it passes
+            // probe validation but differs from drawImage on the real canvas.
+            if (dw > 1) ix = Math.min(sw - 1, Math.floor(ox * (sw - 1) / (dw - 1)))
+            if (dh > 1) row = Math.min(sh - 1, Math.floor(oy * (sh - 1) / (dh - 1)))
+          }
+          const from = ((sy + row) * image.width + sx + ix) * 4
           const a = src[from + 3] / 255 * state.globalAlpha
           if (a === 0) continue
           blend(tx, ty, src[from], src[from + 1], src[from + 2], a, state.globalCompositeOperation)
@@ -396,6 +406,27 @@ test('one-bit atlas readback corruption before first frame falls back', () => {
   assert.equal(newCanvas.stats.putImageData, 0, 'wide readback check must fall back')
   assert.ok(newCanvas.stats.drawImage > 0, 'fallback drawImage path should run')
   readback = 'normal'
+})
+
+test('probe sampling must match the main canvas and true atlas dimensions', () => {
+  samplingQuirk = true
+  try {
+    readback = 'normal'
+    globalThis.devicePixelRatio = 1
+    const oldCanvas = rasterCanvas(false)
+    const newCanvas = rasterCanvas(true)
+    oldCanvas.view.width = newCanvas.view.width = 211
+    oldCanvas.view.height = newCanvas.view.height = 127
+    const oldDraw = renderer(oldCanvas, 80, 25, '#f3f3f3', true)
+    const newDraw = renderer(newCanvas, 80, 25, '#f3f3f3', true)
+    const scene = makeScene(30, pixelMarks)
+    oldDraw(scene.frame, scene.palette, scene.marks)
+    newDraw(scene.frame, scene.palette, scene.marks)
+    assertPixelsSame(oldCanvas, newCanvas, 'sampling quirk geometry')
+    assert.ok(newCanvas.stats.putImageData > 0, 'fast path should use main-canvas probes')
+  } finally {
+    samplingQuirk = false
+  }
 })
 
 test('invalid or throwing probe readback falls back to drawImage output', () => {
