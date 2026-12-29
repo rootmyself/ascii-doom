@@ -1,4 +1,4 @@
-export const ramp = ' .:-=+*#%@'
+export const ramp = ' .:;i+xXoO8#%@'
 export function tone(light: number) {
   return Math.round(Math.sqrt(light / 255) * (ramp.length - 1))
 }
