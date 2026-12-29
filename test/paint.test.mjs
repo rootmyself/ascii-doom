@@ -269,10 +269,11 @@ test('every grid uses uniform integer tiles at the largest acceptable aspect fit
           assert.equal(parseFloat(canvas.style.height) * dpr, canvas.height)
           const error = (x, y) => Math.abs(3 * columns * x - 4 * rows * y) / (4 * rows * y)
           for (let x = 1; x * columns <= width * dpr; x++) {
-            const y = Math.min(Math.floor(height * dpr / rows), Math.max(1, Math.round(.75 * columns * x / rows)))
-            if (error(x, y) <= .05) assert.ok(error(w, h) <= .05 && w * h >= x * y)
-            else if (error(w, h) > .05) assert.ok(error(w, h) < error(x, y) ||
-              (error(w, h) === error(x, y) && w * h >= x * y))
+            for (let y = 1; y * rows <= height * dpr; y++) {
+              if (error(x, y) <= .05) assert.ok(error(w, h) <= .05 && w * h >= x * y)
+              else if (error(w, h) > .05) assert.ok(error(w, h) < error(x, y) ||
+                (error(w, h) === error(x, y) && w * h >= x * y))
+            }
           }
         }
       }
@@ -295,5 +296,40 @@ test('shrinking below one pixel per cell keeps a scaled fit and growing restores
     draw(frame, palette, marks)
     assert.deepEqual([canvas.width, canvas.height], [expectedW, expectedH])
     assert.ok(parseFloat(canvas.style.width) <= width && parseFloat(canvas.style.height) <= height)
+  }
+})
+
+test('fractional parent edges leave only whole device pixels for centring', () => {
+  const canvas = fakeCanvas({ left: .25, top: 50.5, width: 1601, height: 1200 })
+  const { frame, palette, marks } = blank()
+  renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [1280, 1000])
+  assert.equal(canvas.style.left, '0.25px')
+  assert.equal(canvas.style.top, '0.5px')
+})
+
+test('scaled fallback fits fractional bounds with matching CSS and backing dimensions', () => {
+  const canvas = fakeCanvas({ width: 239.8, height: 300 })
+  const { frame, palette, marks } = blank()
+  renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [239, 179])
+  assert.equal(canvas.style.width, '239px')
+  assert.equal(canvas.style.height, '179px')
+})
+
+test('DPR alone updates CSS and backing sizes on the same renderer', () => {
+  const canvas = fakeCanvas({ width: 960, height: 800 })
+  const draw = renderer(canvas, 320, 200, '#fff')
+  const { frame, palette, marks } = blank()
+  try {
+    for (const [dpr, width, height] of [[1, 960, 800], [1.5, 1280, 1000], [1.25, 960, 800], [1, 960, 800]]) {
+      globalThis.devicePixelRatio = dpr
+      draw(frame, palette, marks)
+      assert.deepEqual([canvas.width, canvas.height], [width, height])
+      assert.equal(canvas.style.width, `${width / dpr}px`)
+      assert.equal(canvas.style.height, `${height / dpr}px`)
+    }
+  } finally {
+    globalThis.devicePixelRatio = 1
   }
 })
