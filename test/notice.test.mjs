@@ -2,22 +2,58 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { registerHooks } from 'node:module'
 import { ROOT } from './helpers.mjs'
 import { fakeWebGL2 } from './webgl-mock.mjs'
+
+const engineSource = `
+export function message(m) { return m.message ?? '' }
+export function start(file) { return globalThis.__noticeStart(file) }
+`
+const engineUrl = 'data:text/javascript,' + encodeURIComponent(engineSource)
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === './engine.ts' && context.parentURL?.includes('/web/main.ts'))
+      return { url: engineUrl, shortCircuit: true }
+    return nextResolve(specifier, context)
+  },
+  load(url, context, nextLoad) {
+    if (url === engineUrl) return { format: 'module', source: engineSource, shortCircuit: true }
+    return nextLoad(url, context)
+  },
+})
 
 const old = {
   document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch,
   devicePixelRatio: globalThis.devicePixelRatio,
   requestAnimationFrame: globalThis.requestAnimationFrame,
   cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  noticeStart: globalThis.__noticeStart,
 }
 globalThis.devicePixelRatio = 1
 after(() => {
   for (const [key, value] of Object.entries(old)) {
-    if (value === undefined) delete globalThis[key]
-    else globalThis[key] = value
+    const name = key === 'noticeStart' ? '__noticeStart' : key
+    if (value === undefined) delete globalThis[name]
+    else globalThis[name] = value
   }
 })
+
+function fakeEngine(overrides = {}) {
+  const heap = new Uint8Array(200000)
+  return {
+    HEAPU8: heap, message: '',
+    _ad_key() {}, _ad_mouse() {},
+    _ad_tick() { return 0 },
+    _ad_state() { return 0 },
+    _ad_framebuffer() { return 0 },
+    _ad_palette() { return 64000 },
+    _ad_marks() { return 65024 },
+    _ad_message() { return 0 },
+    UTF8ToString() { return '' },
+    ...overrides,
+  }
+}
 
 function setupMain(gl, view = { width: 960, height: 800 }) {
   const listeners = {}
@@ -42,21 +78,45 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
     hidden: false, pointerLockElement: null, fullscreenElement: null,
     documentElement: { style: { setProperty() {} } },
     querySelector(selector) { return elements[selector] },
+    createElement(tag) {
+      assert.equal(tag, 'canvas')
+      const pen = {
+        fillStyle: '#000', globalAlpha: 1, font: '', textAlign: 'start', textBaseline: 'middle',
+        save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, fillText() {},
+      }
+      return { width: 0, height: 0, getContext(type) { assert.equal(type, '2d'); return pen } }
+    },
     exitPointerLock() {},
   }
-  const scheduled = [], fetchCalls = []
-  let pending
+  const frames = new Map()
+  const startCalls = [], pendingStarts = []
+  let nextFrameId = 1, scheduledCount = 0
   globalThis.document = document
   globalThis.window = {}
-  globalThis.requestAnimationFrame = fn => (scheduled.push(fn), scheduled.length)
-  globalThis.cancelAnimationFrame = () => {}
-  globalThis.fetch = url => {
-    fetchCalls.push(url)
-    return new Promise((resolve, reject) => { pending = { resolve, reject } })
+  globalThis.requestAnimationFrame = fn => {
+    const id = nextFrameId++
+    frames.set(id, fn)
+    scheduledCount++
+    return id
   }
-  void elements
+  globalThis.cancelAnimationFrame = id => { frames.delete(id) }
+  globalThis.__noticeStart = file => {
+    startCalls.push(file)
+    return new Promise((resolve, reject) => { pendingStarts.push({ resolve, reject }) })
+  }
   return {
-    canvas, panel, status, restart, picker, output, scheduled, fetchCalls,
+    canvas, panel, status, restart, picker, output, startCalls,
+    pendingFrames() { return frames.size },
+    scheduledCount() { return scheduledCount },
+    peekFrame() { return frames.values().next().value },
+    runFrame(now) {
+      const first = frames.entries().next().value
+      if (!first) throw new Error('no scheduled frame')
+      frames.delete(first[0])
+      first[1](now)
+    },
+    resolveStart(engine) { pendingStarts.shift()?.resolve(engine) },
+    rejectStart(error) { pendingStarts.shift()?.reject(error) },
     key(code) {
       const event = { code, repeat: false, target: null, metaKey: false, preventDefault() {} }
       globalThis.window.onkeydown(event)
@@ -65,7 +125,6 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
       for (const fn of listeners[type] ?? []) fn(event)
     },
     listeners(type) { return listeners[type] ?? [] },
-    reject(error) { pending?.reject(error) },
   }
 }
 
@@ -84,8 +143,8 @@ test('WebGL2 unavailable at startup shows a notice, hides restart and blocks loa
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
   assert.equal(env.canvas.contextRequests, 1)
-  assert.equal(env.fetchCalls.length, 0)
-  assert.equal(env.scheduled.length, 0)
+  assert.equal(env.startCalls.length, 0)
+  assert.equal(env.scheduledCount(), 0)
 
   const notice = env.status.textContent
   env.key('BracketLeft')
@@ -95,18 +154,18 @@ test('WebGL2 unavailable at startup shows a notice, hides restart and blocks loa
   await tick()
   assert.equal(env.status.textContent, notice)
   assert.equal(env.canvas.contextRequests, 1)
-  assert.equal(env.fetchCalls.length, 0)
+  assert.equal(env.startCalls.length, 0)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.restart.hidden, true)
 })
 
-test('renderer failure on a later grid switch shows a notice and disables the page', async () => {
-  const { gl } = fakeWebGL2()
+test('renderer failure on a later grid switch shows a notice and blocks a late successful load', async () => {
+  const { gl, record } = fakeWebGL2()
   const env = setupMain(gl)
   await importMain('switch')
   assert.equal(env.canvas.contextRequests, 1)
   assert.match(env.output.textContent, /240×75/)
-  assert.equal(env.fetchCalls.length, 1)
+  assert.equal(env.startCalls.length, 1)
 
   gl.failLinkOnce = true
   env.key('BracketRight')
@@ -116,6 +175,7 @@ test('renderer failure on a later grid switch shows a notice and disables the pa
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
   assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
+  assert.equal(record.deferredProgramDeletes, 0)
 
   const notice = env.status.textContent
   env.key('BracketLeft')
@@ -124,14 +184,18 @@ test('renderer failure on a later grid switch shows a notice and disables the pa
   env.restart.onclick()
   await tick()
   assert.equal(env.canvas.contextRequests, 2)
-  assert.equal(env.fetchCalls.length, 1)
+  assert.equal(env.startCalls.length, 1)
   assert.equal(env.status.textContent, notice)
-  assert.equal(env.scheduled.length, 0)
+  assert.equal(env.scheduledCount(), 0)
 
-  env.reject(new Error('offline'))
+  env.resolveStart(fakeEngine())
   await tick()
   assert.equal(env.status.textContent, notice)
-  assert.equal(env.scheduled.length, 0)
+  assert.equal(env.canvas.hidden, true)
+  assert.equal(env.panel.hidden, false)
+  assert.equal(env.restart.hidden, true)
+  assert.equal(env.scheduledCount(), 0)
+  assert.equal(env.pendingFrames(), 0)
 })
 
 test('webglcontextlost shows a notice, requests no restore and stays disabled', async () => {
@@ -139,7 +203,7 @@ test('webglcontextlost shows a notice, requests no restore and stays disabled', 
   const env = setupMain(gl)
   await importMain('lost')
   assert.equal(env.canvas.contextRequests, 1)
-  assert.equal(env.fetchCalls.length, 1)
+  assert.equal(env.startCalls.length, 1)
   assert.equal(env.listeners('webglcontextlost').length, 1)
 
   record.lost = true
@@ -159,12 +223,96 @@ test('webglcontextlost shows a notice, requests no restore and stays disabled', 
   env.restart.onclick()
   await tick()
   assert.equal(env.canvas.contextRequests, 1)
-  assert.equal(env.fetchCalls.length, 1)
+  assert.equal(env.startCalls.length, 1)
   assert.equal(env.status.textContent, notice)
-  assert.equal(env.scheduled.length, 0)
+  assert.equal(env.pendingFrames(), 0)
 
-  env.reject(new Error('offline'))
+  env.rejectStart(new Error('offline'))
   await tick()
   assert.equal(env.status.textContent, notice)
-  assert.equal(env.scheduled.length, 0)
+  assert.equal(env.pendingFrames(), 0)
+})
+
+test('context loss after a scheduled game frame cancels it and blocks redraw or reschedule', async () => {
+  const { gl, record } = fakeWebGL2()
+  const env = setupMain(gl)
+  await importMain('lost-frame')
+  env.resolveStart(fakeEngine())
+  await tick()
+  assert.equal(env.pendingFrames(), 1)
+  assert.equal(env.scheduledCount(), 1)
+  const stale = env.peekFrame()
+  assert.ok(stale)
+
+  record.lost = true
+  let prevented = 0
+  env.dispatch('webglcontextlost', { preventDefault() { prevented++ } })
+  assert.equal(prevented, 0)
+  assert.equal(env.pendingFrames(), 0)
+  assert.match(env.status.textContent, /컨텍스트/)
+  assert.match(env.status.textContent, /새로고침/)
+  assert.equal(env.restart.hidden, true)
+  assert.equal(env.canvas.hidden, true)
+  assert.equal(env.panel.hidden, false)
+  const notice = env.status.textContent
+
+  stale(1000)
+  assert.equal(env.pendingFrames(), 0)
+  assert.equal(env.scheduledCount(), 1)
+  assert.equal(record.draws.length, 0)
+  assert.equal(record.uploads.length, 0)
+  assert.equal(record.atlases.length, 0)
+  assert.equal(env.status.textContent, notice)
+})
+
+test('draw failure in the loop shows the terminal notice while engine errors keep restart', async () => {
+  const { gl, record } = fakeWebGL2()
+  const env = setupMain(gl)
+  await importMain('draw-fail')
+  env.resolveStart(fakeEngine())
+  await tick()
+  assert.equal(env.pendingFrames(), 1)
+
+  gl.nextError = gl.OUT_OF_MEMORY
+  env.runFrame(0)
+  assert.equal(env.pendingFrames(), 1)
+  env.runFrame(100)
+  assert.match(env.status.textContent, /아틀라스 업로드 오류/)
+  assert.match(env.status.textContent, /새로고침/)
+  assert.equal(env.restart.hidden, true)
+  assert.equal(env.canvas.hidden, true)
+  assert.equal(env.panel.hidden, false)
+  assert.equal(env.pendingFrames(), 0)
+  assert.equal(record.atlases.length, 1)
+
+  const second = fakeWebGL2()
+  const env2 = setupMain(second.gl)
+  await importMain('engine-fail')
+  env2.resolveStart(fakeEngine({ _ad_tick() { return 2 } }))
+  await tick()
+  assert.equal(env2.pendingFrames(), 1)
+  env2.runFrame(0)
+  env2.runFrame(100)
+  assert.match(env2.status.textContent, /엔진 오류가 발생했습니다/)
+  assert.doesNotMatch(env2.status.textContent, /새로고침/)
+  assert.equal(env2.restart.hidden, false)
+  assert.equal(env2.pendingFrames(), 0)
+})
+
+test('an atlas layout that cannot fit in MAX_TEXTURE_SIZE shows the same reload notice', async () => {
+  const { gl, record } = fakeWebGL2({ maxTextureSize: 16 })
+  const env = setupMain(gl)
+  await importMain('layout-fail')
+  env.resolveStart(fakeEngine())
+  await tick()
+  assert.equal(env.pendingFrames(), 1)
+  env.runFrame(0)
+  env.runFrame(100)
+  assert.match(env.status.textContent, /아틀라스가 텍스처 최대 크기를 넘습니다/)
+  assert.match(env.status.textContent, /새로고침/)
+  assert.equal(env.restart.hidden, true)
+  assert.equal(env.canvas.hidden, true)
+  assert.equal(env.panel.hidden, false)
+  assert.equal(env.pendingFrames(), 0)
+  assert.equal(record.atlases.length, 0)
 })
