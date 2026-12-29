@@ -1,5 +1,5 @@
 import { start, message, type Engine } from './engine.ts'
-import { keyboard, binding } from './input.ts'
+import { controls, binding } from './input.ts'
 import { renderer } from './render.ts'
 import { clock, grids, themes, settings } from './session.ts'
 
@@ -14,8 +14,10 @@ let generation = 0
 let frame = 0
 let due = clock()
 let draw: ReturnType<typeof renderer>
-let buttons = 0
-const keys = keyboard((pressed, key) => engine?._ad_key(+pressed, key))
+const input = controls(
+  (pressed, key) => engine?._ad_key(+pressed, key),
+  (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
+)
 let prefs = settings(null, null)
 try {
   prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'))
@@ -44,16 +46,15 @@ function playing() {
   return s[0] === 0 && !s[6]
 }
 
-function release() {
-  keys.release()
-  buttons = 0
-  engine?._ad_mouse(0, 0, 0)
+function exitLock() {
+  input.requestExit()
+  document.exitPointerLock()
 }
 
 function stop(text: string, loading = false) {
   cancelAnimationFrame(frame)
-  release()
-  if (document.pointerLockElement) document.exitPointerLock()
+  input.release()
+  if (document.pointerLockElement) exitLock()
   engine = undefined
   canvas.hidden = true
   panel.hidden = false
@@ -77,7 +78,7 @@ function loop(now: number) {
       const ptr = m._ad_framebuffer(), palette = m._ad_palette()
       const heap = m.HEAPU8
       draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024))
-      if (document.pointerLockElement && (!playing() || state()[5])) document.exitPointerLock()
+      if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
     frame = requestAnimationFrame(loop)
   } catch (error) {
@@ -110,10 +111,10 @@ picker.onchange = () => {
   void load()
 }
 restart.onclick = load
-window.onblur = release
+window.onblur = input.release
 document.onvisibilitychange = () => {
   cancelAnimationFrame(frame)
-  release()
+  input.release()
   due = clock()
   if (!document.hidden && engine) frame = requestAnimationFrame(loop)
 }
@@ -155,24 +156,23 @@ window.onkeydown = event => {
     if (!event.repeat) shortcut(code)
   } else if (engine && binding(code, menu) !== undefined) {
     event.preventDefault()
-    if (!event.repeat) keys.down(code, menu)
+    if (!event.repeat) input.down(code, menu)
   }
 }
-window.onkeyup = event => keys.up(event.code)
+window.onkeyup = event => input.up(event.code)
 canvas.onclick = () => {
   if (playing() && !state()[5] && !document.pointerLockElement)
     void canvas.requestPointerLock()?.catch(() => {})
 }
 document.onpointerlockchange = () => {
-  if (!document.pointerLockElement) release()
+  input.lockChanged(document.pointerLockElement === canvas, playing(), !!state()[5])
 }
 document.onmousemove = event => {
-  if (document.pointerLockElement === canvas) engine?._ad_mouse(buttons, event.movementX, 0)
+  if (document.pointerLockElement === canvas) input.move(event.movementX)
 }
 document.onmousedown = document.onmouseup = (event: MouseEvent) => {
   if (document.pointerLockElement === canvas && event.button === 0) {
-    buttons = +(event.type === 'mousedown')
-    engine?._ad_mouse(buttons, 0, 0)
+    input.fire(event.type === 'mousedown')
   }
 }
 

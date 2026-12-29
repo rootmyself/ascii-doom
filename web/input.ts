@@ -41,3 +41,63 @@ export function keyboard(send: (pressed: boolean, key: number) => void) {
     },
   }
 }
+
+export function controls(send: (pressed: boolean, key: number) => void,
+                         mouse: (buttons: number, dx: number, dy: number) => void) {
+  const keyboardInput = keyboard(send)
+  let buttons = 0
+  let requested = false
+  let captured = false
+  let escapeSent = false
+  let suppressUntil = 0
+
+  function releaseMouse() {
+    buttons = 0
+    mouse(0, 0, 0)
+  }
+
+  return {
+    down(code: string, menu: boolean) {
+      if (code === 'Escape') {
+        if (performance.now() < suppressUntil) return
+        if (captured) {
+          escapeSent = true
+          send(true, keys.Escape)
+          send(false, keys.Escape)
+          return
+        }
+      }
+      keyboardInput.down(code, menu)
+    },
+    up(code: string) {
+      if (code === 'Escape') suppressUntil = 0
+      keyboardInput.up(code)
+    },
+    move(dx: number) { mouse(buttons, dx, 0) },
+    fire(down: boolean) {
+      buttons = +down
+      mouse(buttons, 0, 0)
+    },
+    release() {
+      keyboardInput.release()
+      releaseMouse()
+    },
+    requestExit() { requested = true },
+    lockChanged(locked: boolean, playing: boolean, menu: boolean) {
+      if (locked) {
+        captured = true
+        requested = escapeSent = false
+        suppressUntil = 0
+        return
+      }
+      if (!captured) return
+      captured = false
+      releaseMouse()
+      if (requested || escapeSent || !playing || menu) return
+      // 잠금 해제 뒤에 같은 Esc가 도착할 수 있고, keyup도 생략될 수 있다.
+      suppressUntil = performance.now() + 150
+      send(true, keys.Escape)
+      send(false, keys.Escape)
+    },
+  }
+}
