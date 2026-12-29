@@ -198,46 +198,45 @@ function pixelStrip(strip: HTMLCanvasElement, w: number, h: number, canary: Read
 }
 
 // drawImage with smoothing off picks one source pixel per destination pixel,
-// but its tie-breaking depends on the cell position, column width and source
-// tile offset. Ask the browser once at resize how it maps each axis, then
-// replay those mappings from prebuilt tile pixels every frame.
-function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Array, w: number, h: number, width: number, height: number, slots: number) {
+// but its tie-breaking depends on the cell position, cell width, source tile
+// offset and source canvas dimensions. Probe directly on the target canvas
+// with a test strip of the atlas's exact dimensions so the sampled mapping is
+// the one the drawImage renderer would use. Invalid/blocked readback returns
+// undefined and the caller falls back to drawImage.
+function probeAtlas(
+  ctx: CanvasRenderingContext2D,
+  columns: number,
+  rows: number,
+  xs: Int32Array,
+  ys: Int32Array,
+  w: number,
+  h: number,
+  width: number,
+  slots: number,
+  widths: number[],
+  widthClass: Uint8Array,
+) {
   if (w > 4095 || h > 4095) return undefined
-  const widths: number[] = []
-  const widthClass = new Uint8Array(columns)
-  for (let col = 0; col < columns; col++) {
-    const dw = xs[col + 1] - xs[col]
-    let at = widths.indexOf(dw)
-    if (at < 0) { at = widths.push(dw) - 1 }
-    widthClass[col] = at
-  }
-
+  const stripWidth = w * slots
   const test = document.createElement('canvas')
-  test.width = w
+  test.width = stripWidth
   test.height = h
   const tpen = test.getContext('2d')!
-  const image = tpen.createImageData(w, h)
-  const words = new Uint32Array(image.data.buffer)
+  const timg = tpen.createImageData(stripWidth, h)
+  const twords = new Uint32Array(timg.data.buffer)
   for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) words[y * w + x] = (0xff000000 | (y << 12) | x) >>> 0
-  tpen.putImageData(image, 0, 0)
+    for (let x = 0; x < stripWidth; x++) twords[y * stripWidth + x] = (0xff000000 | (y << 12) | (x % w)) >>> 0
+  tpen.putImageData(timg, 0, 0)
 
-  // Vertical mapping is independent of the source tile offset; one probe per
-  // row and destination cell width covers every column.
   const rowMaps = new Uint16Array(rows * widths.length * h)
-  const down = document.createElement('canvas')
-  down.width = w
-  down.height = height
-  const dpen = down.getContext('2d')!
-  dpen.imageSmoothingEnabled = false
   for (let row = 0; row < rows; row++) {
     const y = ys[row], dh = ys[row + 1] - y
     if (dh <= 0) continue
     for (let wi = 0; wi < widths.length; wi++) {
       const dw = widths[wi]
       if (dw <= 0) continue
-      dpen.drawImage(test, 0, 0, w, h, 0, y, dw, dh)
-      const out = new Uint32Array(dpen.getImageData(0, y, dw, dh).data.buffer)
+      ctx.drawImage(test, 0, 0, w, h, 0, y, dw, dh)
+      const out = new Uint32Array(ctx.getImageData(0, y, dw, dh).data.buffer)
       const base = (row * widths.length + wi) * h
       let previous = -1
       for (let yy = 0; yy < dh; yy++) {
@@ -248,34 +247,17 @@ function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Arra
         previous = sy
         rowMaps[base + yy] = sy
       }
-      if (previous !== h - 1) return undefined
+      if ((h > 2 || dh > 1) && previous !== h - 1) return undefined
     }
   }
 
-  // Horizontal mapping also depends on the source tile offset within the
-  // strip, so probe each tile slot once across all columns and rows.
-  const across = document.createElement('canvas')
-  across.width = w * slots
-  across.height = h
-  const apen = across.getContext('2d')!
-  const aimg = apen.createImageData(w * slots, h)
-  const awords = new Uint32Array(aimg.data.buffer)
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w * slots; x++) awords[y * w * slots + x] = (0xff000000 | (x % w)) >>> 0
-  apen.putImageData(aimg, 0, 0)
-
   const colMaps = new Uint16Array(slots * width)
-  const probe = document.createElement('canvas')
-  probe.width = width
-  probe.height = h
-  const ppen = probe.getContext('2d')!
-  ppen.imageSmoothingEnabled = false
   for (let slot = 0; slot < slots; slot++) {
     for (let col = 0; col < columns; col++) {
       const x = xs[col], dw = xs[col + 1] - x
-      if (dw > 0) ppen.drawImage(across, slot * w, 0, w, h, x, 0, dw, h)
+      if (dw > 0) ctx.drawImage(test, slot * w, 0, w, h, x, 0, dw, h)
     }
-    const out = new Uint32Array(ppen.getImageData(0, 0, width, 1).data.buffer)
+    const out = new Uint32Array(ctx.getImageData(0, 0, width, 1).data.buffer)
     const base = slot * width
     for (let col = 0; col < columns; col++) {
       const x = xs[col], dw = xs[col + 1] - x
@@ -284,17 +266,15 @@ function sampleMaps(columns: number, rows: number, xs: Int32Array, ys: Int32Arra
       for (let xx = 0; xx < dw; xx++) {
         const value = out[x + xx]
         if ((value >>> 24) !== 255) return undefined
-        const sx = value & 4095
-        if (value !== ((0xff000000 | sx) >>> 0) || sx >= w || sx < previous) return undefined
+        const sx = value & 4095, sy = (value >> 12) & 4095
+        if (value !== ((0xff000000 | (sy << 12) | sx) >>> 0) || sy !== 0 || sx >= w || sx < previous) return undefined
         previous = sx
         colMaps[base + x + xx] = sx
       }
-      if (previous !== w - 1) return undefined
+      if ((w > 2 || dw > 1) && previous !== w - 1) return undefined
     }
   }
-  probe.width = 0
-  probe.height = 0
-  return { colMaps, rowMaps, widthClass, widthCount: widths.length }
+  return { colMaps, rowMaps }
 }
 
 type Draw = (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => void
@@ -313,8 +293,10 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
   let canary: ReadbackPattern | undefined
   let frameData: ImageData | undefined
   let frame32: Uint32Array | undefined
-  let colMaps = new Uint16Array(0)
-  let rowMaps = new Uint16Array(0)
+  let baseCol = new Uint16Array(0)
+  let baseRow = new Uint16Array(0)
+  let letterCol = new Uint16Array(0)
+  let letterRow = new Uint16Array(0)
   let widthClass = new Uint8Array(columns)
   let widthCount = 1
   let ready = false
@@ -341,40 +323,50 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
     for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
     if (!ready || width !== canvas.width || height !== canvas.height) {
       const slots = original ? Math.max(glyphTiles.length, letterTiles.length) : tiles.length
-      const maps = sampleMaps(columns, rows, xs, ys, w, h, width, height, slots)
-      if (!maps) {
-        fallbackDraw = fallback()
-        fallbackDraw(frame, palette, marks)
-        return
-      }
       const wide = readbackPattern(w * slots, h)
       const wideClean = readbackMatches(wide)
       wide.canvas.width = 0
       wide.canvas.height = 0
-      if (!wideClean) {
+      const canaryOk = wideClean && (canary = readbackPattern(64, 4), readbackMatches(canary))
+      if (!canaryOk) {
         fallbackDraw = fallback()
         fallbackDraw(frame, palette, marks)
         return
       }
-      canary = readbackPattern(64, 4)
-      if (!readbackMatches(canary)) {
-        fallbackDraw = fallback()
-        fallbackDraw(frame, palette, marks)
-        return
+      const widths: number[] = []
+      const classes = new Uint8Array(columns)
+      for (let col = 0; col < columns; col++) {
+        const dw = xs[col + 1] - xs[col]
+        let at = widths.indexOf(dw)
+        if (at < 0) { at = widths.push(dw) - 1 }
+        classes[col] = at
       }
       canvas.width = width
       canvas.height = height
+      ctx.imageSmoothingEnabled = false
+      const baseMaps = probeAtlas(ctx, columns, rows, xs, ys, w, h, width,
+        original ? glyphTiles.length : tiles.length, widths, classes)
+      const letterMaps = original && baseMaps ? probeAtlas(ctx, columns, rows, xs, ys, w, h, width,
+        letterTiles.length, widths, classes) : baseMaps
+      if (!baseMaps || !letterMaps) {
+        fallbackDraw = fallback()
+        fallbackDraw(frame, palette, marks)
+        return
+      }
+      ctx.clearRect(0, 0, width, height)
       if (original) {
         strips.clear()
         maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
-        letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h, canary)
+        letterStrip = pixelStrip(paintStrip(letterTiles, w, h, '#000', true), w, h, canary!)
       } else {
-        monoStrip = pixelStrip(paintStrip(tiles, w, h, hue, false, pageBackground), w, h, canary)
+        monoStrip = pixelStrip(paintStrip(tiles, w, h, hue, false, pageBackground), w, h, canary!)
       }
-      colMaps = maps.colMaps
-      rowMaps = maps.rowMaps
-      widthClass = maps.widthClass
-      widthCount = maps.widthCount
+      baseCol = baseMaps.colMaps
+      baseRow = baseMaps.rowMaps
+      letterCol = letterMaps.colMaps
+      letterRow = letterMaps.rowMaps
+      widthClass = classes
+      widthCount = widths.length
       frameData = ctx.createImageData(width, height)
       frame32 = new Uint32Array(frameData.data.buffer)
       shown.fill(0)
@@ -423,33 +415,15 @@ function pixelRenderer(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
         if (dw <= 0 || dh <= 0) continue
         const slot = original && letter ? tile - letterStart : tile
         const src = original ? (letter ? letterStrip!.pixels : stripFor(colour).pixels) : monoStrip!.pixels
+        const colMap = letter ? letterCol : baseCol
+        const rowMap = letter ? letterRow : baseRow
         const base = slot * tileSize
-        const colBase = slot * width
+        const colBase = slot * width + x
         const rowBase = (row * widthCount + widthClass[col]) * h
-        if (dw === w && dh === h) {
-          for (let yy = 0; yy < dh; yy++) {
-            const from = base + yy * w
-            const to = (y + yy) * width + x
-            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + xx]
-          }
-        } else if (dw === w) {
-          for (let yy = 0; yy < dh; yy++) {
-            const from = base + rowMaps[rowBase + yy] * w
-            const to = (y + yy) * width + x
-            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + xx]
-          }
-        } else if (dh === h) {
-          for (let yy = 0; yy < dh; yy++) {
-            const from = base + yy * w
-            const to = (y + yy) * width + x
-            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + colMaps[colBase + x + xx]]
-          }
-        } else {
-          for (let yy = 0; yy < dh; yy++) {
-            const from = base + rowMaps[rowBase + yy] * w
-            const to = (y + yy) * width + x
-            for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + colMaps[colBase + x + xx]]
-          }
+        for (let yy = 0; yy < dh; yy++) {
+          const from = base + rowMap[rowBase + yy] * w
+          const to = (y + yy) * width + x
+          for (let xx = 0; xx < dw; xx++) pixels[to + xx] = src[from + colMap[colBase + xx]]
         }
         if (x < dirtyLeft) dirtyLeft = x
         if (y < dirtyTop) dirtyTop = y
