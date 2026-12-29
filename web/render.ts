@@ -3,8 +3,6 @@ import { colourSampler, composer, quantise, ramp, tiles } from './ascii.ts'
 const letterColours: Record<string, string> = { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }
 const letterInks: Record<string, string> = { R: '#000', B: '#fff', Y: '#000' }
 const letterStart = tiles.findIndex(({ style }) => style === 'letter')
-const glyphTiles = tiles.slice(0, letterStart)
-const letterTiles = tiles.slice(letterStart)
 const isLetterTile = new Uint8Array(tiles.length)
 for (let i = letterStart; i < tiles.length; i++) isLetterTile[i] = 1
 // Matches :root background in style.css. Opaque glyph pixels replace the
@@ -12,48 +10,65 @@ for (let i = letterStart; i < tiles.length; i++) isLetterTile[i] = 1
 const pageBackground = '#050705'
 const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 
-function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
-  const strip = document.createElement('canvas')
-  strip.width = width * list.length
-  strip.height = height
-  const pen = strip.getContext('2d')!
-  if (background) {
-    pen.fillStyle = background
-    pen.fillRect(0, 0, strip.width, strip.height)
+type AtlasLayout = {
+  columns: number, rows: number, width: number, height: number,
+}
+
+// Tiles wrap into rows so both atlas dimensions stay within MAX_TEXTURE_SIZE.
+function atlasLayout(tileW: number, tileH: number, maxSize: number): AtlasLayout {
+  if (!(maxSize > 0) || tileW > maxSize || tileH > maxSize)
+    throw new Error('WebGL2 아틀라스 타일이 텍스처 최대 크기를 넘습니다.')
+  const columns = Math.min(tiles.length, Math.floor(maxSize / tileW))
+  const rows = Math.ceil(tiles.length / columns)
+  if (!columns || rows * tileH > maxSize)
+    throw new Error('WebGL2 아틀라스가 텍스처 최대 크기를 넘습니다.')
+  return { columns, rows, width: columns * tileW, height: rows * tileH }
+}
+
+function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
+  const atlas = document.createElement('canvas')
+  atlas.width = layout.width
+  atlas.height = layout.height
+  const pen = atlas.getContext('2d')!
+  if (!original) {
+    pen.fillStyle = pageBackground
+    pen.fillRect(0, 0, atlas.width, atlas.height)
   }
   pen.fillStyle = hue
   pen.textAlign = 'center'
   pen.textBaseline = 'middle'
-  const size = Math.min(height, width * 1.65)
+  const size = Math.min(tileH, tileW * 1.65)
   const face = (scale: number, weight: string) => `${weight} ${size * scale}px Menlo, Consolas, monospace`
-  list.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, i) => {
+  tiles.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, slot) => {
+    const col = slot % layout.columns, row = (slot - col) / layout.columns
+    const left = col * tileW, top = row * tileH
     const bright = level / (ramp.length - 1)
     pen.save()
     pen.beginPath()
-    pen.rect(width * i, 0, width, height)
+    pen.rect(left, top, tileW, tileH)
     pen.clip()
     pen.font = face(scale, style === 'scene' ? 'normal' : 'bold')
     if (style === 'scene') pen.globalAlpha = .38 + .62 * bright
     if (style === 'thing') {
       // A tinted ground sets things apart from the scene without hiding their shading.
       pen.globalAlpha = .12 + .4 * bright * bright
-      pen.fillRect(width * i, 0, width, height)
+      pen.fillRect(left, top, tileW, tileH)
       pen.globalAlpha = 1
     }
     if (style === 'letter') {
       if (original) {
         pen.fillStyle = letterColours[glyph]
-        pen.fillRect(width * i, 0, width, height)
+        pen.fillRect(left, top, tileW, tileH)
         pen.fillStyle = letterInks[glyph]
       } else {
-        pen.fillRect(width * i, 0, width, height)
+        pen.fillRect(left, top, tileW, tileH)
         pen.fillStyle = '#000'
       }
     }
-    pen.fillText(glyph, width * (i - x + scale / 2), height * (scale / 2 - y), width * scale)
+    pen.fillText(glyph, left + tileW * (scale / 2 - x), top + tileH * (scale / 2 - y), tileW * scale)
     pen.restore()
   })
-  return strip
+  return atlas
 }
 
 function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
@@ -127,6 +142,7 @@ precision highp int;
 uniform highp sampler2D uAtlas;
 uniform int uTileW;
 uniform int uTileH;
+uniform int uAtlasColumns;
 uniform int uLetterStart;
 uniform int uOriginal;
 uniform vec3 uPage;
@@ -139,10 +155,12 @@ void main() {
     outColor = vec4(0.);
     return;
   }
+  int slot = int(vTile);
   ivec2 local = ivec2(
     clamp(int(vLocal.x * float(uTileW)), 0, uTileW - 1),
     clamp(int(vLocal.y * float(uTileH)), 0, uTileH - 1));
-  vec4 tex = texelFetch(uAtlas, ivec2(int(vTile) * uTileW + local.x, local.y), 0);
+  ivec2 slotAt = ivec2(slot % uAtlasColumns, slot / uAtlasColumns);
+  vec4 tex = texelFetch(uAtlas, slotAt * ivec2(uTileW, uTileH) + local, 0);
   if (uOriginal == 1) {
     if (int(vTile) >= uLetterStart) {
       outColor = vec4(tex.rgb, 1.);
@@ -168,19 +186,9 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   return shader
 }
 
-// Builds one horizontal atlas of every tile: the white glyph mask plus the
-// painted letter strip in the original theme, the hue strip in monochrome.
-function tileAtlas(width: number, height: number, hue: string, original: boolean) {
-  if (!original) return paintStrip(tiles, width, height, hue, false, pageBackground)
-  const atlas = document.createElement('canvas')
-  atlas.width = width * tiles.length
-  atlas.height = height
-  const pen = atlas.getContext('2d')!
-  const mask = paintStrip(glyphTiles, width, height, '#fff', false)
-  const letters = paintStrip(letterTiles, width, height, '#000', true)
-  pen.drawImage(mask, 0, 0)
-  pen.drawImage(letters, width * letterStart, 0)
-  return atlas
+function checkGpu(gl: WebGL2RenderingContext, label: string) {
+  const error = gl.getError()
+  if (error) throw new Error(`${label} · 0x${error.toString(16)}`)
 }
 
 type GpuResources = {
@@ -195,7 +203,17 @@ const liveResources = new WeakMap<HTMLCanvasElement, GpuResources>()
 // configure() creates a new renderer on the same canvas whenever the grid or
 // theme changes. Release the previous GPU objects so repeated switches keep
 // one live set instead of accumulating programs, buffers, VAOs and textures.
+// Deleting a current program is deferred, so detach every binding before release.
+function unbind(gl: WebGL2RenderingContext) {
+  gl.useProgram(null)
+  gl.bindVertexArray(null)
+  gl.bindBuffer(gl.ARRAY_BUFFER, null)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.bindTexture(gl.TEXTURE_2D, null)
+}
+
 function release(gl: WebGL2RenderingContext, resources: GpuResources) {
+  unbind(gl)
   gl.deleteProgram(resources.program)
   gl.deleteBuffer(resources.buffer)
   gl.deleteVertexArray(resources.vao)
@@ -216,6 +234,9 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
   let vao: WebGLVertexArrayObject | undefined
   let texture: WebGLTexture | undefined
   try {
+    const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE))
+    if (!Number.isFinite(maxTextureSize) || maxTextureSize < 1)
+      throw new Error('WebGL2 텍스처 최대 크기를 확인하지 못했습니다.')
     program = gl.createProgram() ?? undefined
     if (!program) throw new Error('WebGL2 프로그램을 만들지 못했습니다.')
     const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader)
@@ -241,6 +262,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       height: gl.getUniformLocation(program, 'uHeight'),
       tileW: gl.getUniformLocation(program, 'uTileW'),
       tileH: gl.getUniformLocation(program, 'uTileH'),
+      atlasColumns: gl.getUniformLocation(program, 'uAtlasColumns'),
       letterStart: gl.getUniformLocation(program, 'uLetterStart'),
       original: gl.getUniformLocation(program, 'uOriginal'),
       page: gl.getUniformLocation(program, 'uPage'),
@@ -278,6 +300,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    checkGpu(gl, 'WebGL2 GPU 초기화 오류')
 
     const compose = composer(columns, rows)
     const sampleColour = original ? colourSampler(columns, rows) : undefined
@@ -315,7 +338,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           canvas.height = height
           gl.viewport(0, 0, width, height)
           gl.useProgram(gpu.program)
-          const atlas = tileAtlas(w, h, hue, original)
+          const layout = atlasLayout(w, h, maxTextureSize)
+          const atlas = paintAtlas(w, h, original ? '#fff' : hue, original, layout)
           gl.activeTexture(gl.TEXTURE0)
           gl.bindTexture(gl.TEXTURE_2D, gpu.texture)
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
@@ -323,6 +347,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           gl.uniform1i(uniforms.height, height)
           gl.uniform1i(uniforms.tileW, w)
           gl.uniform1i(uniforms.tileH, h)
+          gl.uniform1i(uniforms.atlasColumns, layout.columns)
+          checkGpu(gl, 'WebGL2 아틀라스 업로드 오류')
           forceUpload = true
         }
         previousBox = box
@@ -357,6 +383,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, columns * rows)
     }
   } catch (error) {
+    unbind(gl)
     if (program) gl.deleteProgram(program)
     if (buffer) gl.deleteBuffer(buffer)
     if (vao) gl.deleteVertexArray(vao)
