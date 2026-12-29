@@ -29,18 +29,33 @@ async function defaultWad() {
   }
 }
 
+const knownWads = new Set([
+  'doom.wad', 'doom1.wad', 'doom2.wad', 'tnt.wad', 'plutonia.wad',
+  'freedoom1.wad', 'freedoom2.wad', 'freedm.wad', 'chex.wad', 'hacx.wad',
+])
+
+export function wadPath(name = 'doom1.wad') {
+  const lower = name.toLowerCase()
+  return knownWads.has(lower) ? '/' + lower : '/game.wad'
+}
+
+// 실패한 모듈 URL은 브라우저가 계속 거부할 수 있어 성공한 주소를 재사용한다.
+let attempt = 0
+
 export async function start(file?: File) {
   const bytes = file ? await file.arrayBuffer() : await defaultWad()
   let m: Engine
   try {
-    const url = '/build/engine/doom.mjs'
+    const url = '/build/engine/doom.mjs' + (attempt ? `?retry=${attempt}` : '')
     const module = await import(/* @vite-ignore */ url)
     m = await module.default()
   } catch {
+    attempt++
     throw Error('엔진을 불러올 수 없습니다. npm run build:engine 실행 후 다시 시작하세요.')
   }
-  m.FS.writeFile('/doom1.wad', new Uint8Array(bytes))
-  const args = ['doom', '-iwad', '/doom1.wad']
+  const path = wadPath(file?.name)
+  m.FS.writeFile(path, new Uint8Array(bytes))
+  const args = ['doom', '-iwad', path]
   const argv = m._malloc(args.length * 4)
   const strings = args.map(arg => {
     const ptr = m._malloc(arg.length + 1)
