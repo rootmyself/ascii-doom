@@ -62,7 +62,7 @@ function fillCell(frame, value, col, row, columns = 80, rows = 25) {
 
 test('original letter strip uses fixed R/B/Y backgrounds and white B glyph', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 200 })
+  const canvas = fakeCanvas({ width: 320, height: 250 })
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   frame.fill(1)
@@ -87,7 +87,7 @@ test('original letter strip uses fixed R/B/Y backgrounds and white B glyph', () 
 
 test('size change clears and fully repaints the canvas', () => {
   created = []
-  const view = { width: 320, height: 200 }
+  const view = { width: 320, height: 250 }
   const canvas = fakeCanvas(view)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
@@ -104,12 +104,12 @@ test('size change clears and fully repaints the canvas', () => {
 
   const before = created.length
   view.width = 640
-  view.height = 400
+  view.height = 475
   canvas.calls.length = 0
   draw(frame, palette, marks)
   assert.equal(canvas.width, 640)
-  assert.equal(canvas.height, 400)
-  assert.ok(canvas.calls.some(call => call.op === 'clearRect' && call.w === 640 && call.h === 400))
+  assert.equal(canvas.height, 475)
+  assert.ok(canvas.calls.some(call => call.op === 'clearRect' && call.w === 640 && call.h === 475))
   assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, total)
   assert.ok(created.length > before)
   const rebuilt = created.slice(before)
@@ -119,7 +119,7 @@ test('size change clears and fully repaints the canvas', () => {
 
 test('monochrome path builds one hue strip and redraws only changed cells', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 200 })
+  const canvas = fakeCanvas({ width: 320, height: 250 })
   const draw = renderer(canvas, 80, 25, '#73ff91', false)
   const { frame, palette, marks } = blank()
   frame.fill(1)
@@ -132,7 +132,7 @@ test('monochrome path builds one hue strip and redraws only changed cells', () =
   assert.ok(texts.some(call => call.fillStyle === '#73ff91'))
   const draws = canvas.calls.filter(call => call.op === 'drawImage')
   assert.equal(draws.length, 80 * 25)
-  assert.ok(draws.every(call => call.image === strip && call.sw === 4 && call.sh === 8))
+  assert.ok(draws.every(call => call.image === strip && call.sw === 4 && call.sh === 10))
   canvas.calls.length = 0
   draw(frame, palette, marks)
   assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, 0)
@@ -213,7 +213,7 @@ test('drawImage letter source rects match the slots painted by each strip layout
   const w = 4
   for (const original of [false, true]) {
     created = []
-    const canvas = fakeCanvas({ width: 320, height: 200 })
+    const canvas = fakeCanvas({ width: 320, height: 250 })
     const hue = '#73ff91'
     const draw = renderer(canvas, 80, 25, hue, original)
     const { frame, palette, marks } = letterScene()
