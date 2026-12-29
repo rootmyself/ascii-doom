@@ -2,16 +2,16 @@ import { colourSampler, composer, quantise, ramp, tiles } from './ascii.ts'
 
 const letterColours: Record<string, string> = { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }
 const letterInks: Record<string, string> = { R: '#000', B: '#fff', Y: '#000' }
-const letterStart = tiles.findIndex(({ style }) => style === 'letter')
-const glyphTiles = tiles.slice(0, letterStart)
-const letterTiles = tiles.slice(letterStart)
-const isLetterTile = new Uint8Array(tiles.length)
+export const letterStart = tiles.findIndex(({ style }) => style === 'letter')
+export const glyphTiles = tiles.slice(0, letterStart)
+export const letterTiles = tiles.slice(letterStart)
+export const isLetterTile = new Uint8Array(tiles.length)
 for (let i = letterStart; i < tiles.length; i++) isLetterTile[i] = 1
 // Matches :root background in style.css. Opaque strips replace old cells with
 // one drawImage instead of a separate clearRect, while looking identical over
 // the transparent canvas.
-const pageBackground = '#050705'
-const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
+export const pageBackground = '#050705'
+export const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 
 // Colour strips hold 33 glyph tiles each. At 1440px DPR2 the measured peak
 // working set is about 165 strips (4.1 MB) at 240×75 and 118 strips (1.7 MB) at
@@ -20,7 +20,7 @@ const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 // whole-turn working set, so a frame does not thrash while memory stays bounded.
 export const stripBudget = 16 * 1024 * 1024
 
-function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
+export function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
   const strip = document.createElement('canvas')
   strip.width = width * list.length
   strip.height = height
@@ -127,7 +127,7 @@ export class StripCache<T> {
   }
 }
 
-function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
+export function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
   const maxW = Math.floor(availableW / columns)
   const maxH = Math.floor(availableH / rows)
   if (!maxW || !maxH) {
@@ -154,7 +154,7 @@ function pictureSize(availableW: number, availableH: number, columns: number, ro
   return best
 }
 
-function alignedAxis(origin: number, length: number, dpr: number) {
+export function alignedAxis(origin: number, length: number, dpr: number) {
   const start = Math.ceil(origin * dpr)
   const available = Math.max(0, Math.floor((origin + length) * dpr) - start)
   const centre = (origin + length / 2) * dpr
