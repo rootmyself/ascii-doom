@@ -1,27 +1,21 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { registerHooks } from 'node:module'
-import { ROOT } from './helpers.mjs'
+import { ROOT, makeTempDir } from './helpers.mjs'
 import { fakeWebGL2 } from './webgl-mock.mjs'
 
 const engineSource = `
 export function message(m) { return m.message ?? '' }
 export function start(file) { return globalThis.__noticeStart(file) }
 `
-const engineUrl = 'data:text/javascript,' + encodeURIComponent(engineSource)
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === './engine.ts' && context.parentURL?.includes('/web/main.ts'))
-      return { url: engineUrl, shortCircuit: true }
-    return nextResolve(specifier, context)
-  },
-  load(url, context, nextLoad) {
-    if (url === engineUrl) return { format: 'module', source: engineSource, shortCircuit: true }
-    return nextLoad(url, context)
-  },
-})
+// A temp copy of main.ts with a double engine.ts keeps main tests working
+// without module loader hooks that need a newer Node 22 minor release.
+const modules = makeTempDir('ascii-notice-')
+for (const name of ['main.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
+  writeFileSync(join(modules.dir, name), readFileSync(join(ROOT, 'web', name)))
+writeFileSync(join(modules.dir, 'engine.ts'), engineSource)
 
 const old = {
   document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch,
@@ -37,6 +31,7 @@ after(() => {
     if (value === undefined) delete globalThis[name]
     else globalThis[name] = value
   }
+  modules.cleanup()
 })
 
 function fakeEngine(overrides = {}) {
@@ -129,7 +124,7 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
 }
 
 function importMain(name) {
-  return import(pathToFileURL(join(ROOT, 'web', 'main.ts')).href + `?case=${name}`)
+  return import(pathToFileURL(join(modules.dir, 'main.ts')).href + `?case=${name}`)
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -266,7 +261,7 @@ test('context loss after a scheduled game frame cancels it and blocks redraw or 
 })
 
 test('draw failure in the loop shows the terminal notice while engine errors keep restart', async () => {
-  const { gl, record } = fakeWebGL2()
+  const { gl, record, live } = fakeWebGL2()
   const env = setupMain(gl)
   await importMain('draw-fail')
   env.resolveStart(fakeEngine())
@@ -284,6 +279,13 @@ test('draw failure in the loop shows the terminal notice while engine errors kee
   assert.equal(env.panel.hidden, false)
   assert.equal(env.pendingFrames(), 0)
   assert.equal(record.atlases.length, 1)
+  assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
+  assert.equal(live.shader.size, 0)
+  assert.equal(record.deferredProgramDeletes, 0)
+  assert.equal(record.program, null)
+  assert.equal(record.boundVao, null)
+  assert.equal(record.boundBuffer, null)
+  assert.equal(record.boundTexture, null)
 
   const second = fakeWebGL2()
   const env2 = setupMain(second.gl)
