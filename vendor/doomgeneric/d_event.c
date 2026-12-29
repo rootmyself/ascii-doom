@@ -38,6 +38,14 @@ void D_PostEvent (event_t* ev)
     eventhead = (eventhead + 1) % MAXEVENTS;
 }
 
+// ascii-doom: number of event slots that can still be posted without the
+// ring wrapping over unread events (one slot stays free to mark "empty").
+int D_EventQueueSpace(void)
+{
+    int used = (eventhead - eventtail + MAXEVENTS) % MAXEVENTS;
+    return (MAXEVENTS - 1) - used;
+}
+
 // Read an event from the queue.
 
 event_t *D_PopEvent(void)

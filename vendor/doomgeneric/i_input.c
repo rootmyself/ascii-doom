@@ -276,14 +276,39 @@ static void UpdateShiftStatus(int pressed, unsigned char key)
 }
 
 
+#if defined(AD_PLATFORM_WEB)
+// ascii-doom: platform hooks for per-tic input bookkeeping and one
+// accumulated mouse event per tic.
+void DG_BeginTic(void);
+int DG_GetMouse(int *buttons, int *dx, int *dy);
+#endif
+
 void I_GetEvent(void)
 {
     event_t event;
     int pressed;
     unsigned char key;
 
-    
-	while (DG_GetKey(&pressed, &key))
+#if defined(AD_PLATFORM_WEB)
+    DG_BeginTic();
+    if (D_EventQueueSpace() > 0)
+    {
+        int mouse_buttons, mouse_dx, mouse_dy;
+        if (DG_GetMouse(&mouse_buttons, &mouse_dx, &mouse_dy))
+        {
+            event.type = ev_mouse;
+            event.data1 = mouse_buttons;
+            event.data2 = mouse_dx;
+            event.data3 = mouse_dy;
+            event.data4 = 0;
+            D_PostEvent(&event);
+        }
+    }
+#endif
+
+    // ascii-doom: never post more events than the ring can hold; unread
+    // host events stay queued for the next tic in order.
+    while (D_EventQueueSpace() > 0 && DG_GetKey(&pressed, &key))
     {
         UpdateShiftStatus(pressed, key);
 

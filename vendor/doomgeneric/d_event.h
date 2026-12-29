@@ -128,6 +128,9 @@ typedef enum
 // Called by IO functions when input is detected.
 void D_PostEvent (event_t *ev);
 
+// ascii-doom: free slots left in the event ring (never post more than this)
+int D_EventQueueSpace(void);
+
 // Read an event from the event queue
 
 event_t *D_PopEvent(void);

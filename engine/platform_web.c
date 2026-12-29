@@ -78,6 +78,19 @@ static int key_queue_push(unsigned short value)
     return 0;
 }
 
+// Keys whose key-down was delivered during the current engine tic. A key-up
+// for one of these waits for the next tic so a press+release between two host
+// ticks still holds the key for one full game tic.
+static unsigned char g_key_down_delivered[256];
+
+// Mouse state: host calls accumulate movement and latch presses; at most one
+// ev_mouse is released per engine tic via DG_GetMouse.
+static int g_mouse_pending_dx = 0;
+static int g_mouse_pending_dy = 0;
+static unsigned char g_mouse_held = 0;
+static unsigned char g_mouse_pressed = 0;
+static unsigned char g_mouse_delivered = 0;
+
 // ---------------------------------------------------------------------------
 // doomgeneric platform callbacks
 
@@ -103,16 +116,55 @@ uint32_t DG_GetTicksMs(void)
     return (uint32_t)((g_clock_ticks * 1000ULL) / 35ULL);
 }
 
+// Called once per engine tic from I_GetEvent() (vendor/doomgeneric/i_input.c).
+void DG_BeginTic(void)
+{
+    memset(g_key_down_delivered, 0, sizeof(g_key_down_delivered));
+}
+
 int DG_GetKey(int *pressed, unsigned char *key)
 {
     unsigned short value;
+    int is_pressed;
+    unsigned char doomkey;
+
     if (g_key_count == 0)
         return 0;
+
     value = g_key_queue[g_key_head];
+    is_pressed = value >> 8;
+    doomkey = (unsigned char)(value & 0xff);
+
+    // Defer a key-up to the next tic if its key-down was delivered this tic.
+    if (!is_pressed && g_key_down_delivered[doomkey])
+        return 0;
+
     g_key_head = (g_key_head + 1) % g_key_cap;
     g_key_count--;
-    *pressed = value >> 8;
-    *key = (unsigned char)(value & 0xff);
+    g_key_down_delivered[doomkey] = is_pressed ? 1 : 0;
+    *pressed = is_pressed;
+    *key = doomkey;
+    return 1;
+}
+
+// Returns one accumulated ev_mouse per tic (or a release event when a
+// between-tic click was already delivered). Screen convention: dx > 0 is
+// right, dy > 0 is down, so ev_mouse data3 (vertical look/move) is -dy.
+int DG_GetMouse(int *buttons, int *dx, int *dy)
+{
+    unsigned char target = (unsigned char)(g_mouse_held | g_mouse_pressed);
+
+    if (g_mouse_pending_dx == 0 && g_mouse_pending_dy == 0
+        && target == g_mouse_delivered && g_mouse_pressed == 0)
+        return 0;
+
+    *buttons = target;
+    *dx = g_mouse_pending_dx;
+    *dy = -g_mouse_pending_dy;
+    g_mouse_delivered = target;
+    g_mouse_pressed = 0;
+    g_mouse_pending_dx = 0;
+    g_mouse_pending_dy = 0;
     return 1;
 }
 
@@ -246,16 +298,23 @@ int ad_key(int pressed, int doomkey)
     return key_queue_push(value);
 }
 
+// Mouse convention: buttons is a bitmask (bit 0 = left/fire), dx > 0 is right,
+// dy > 0 is down on screen. Movement is accumulated and at most one ev_mouse
+// is posted per tic; a press+release between two ticks is preserved as a
+// one-tic press followed by a release event on the next tic.
+// Calls do not run engine code. Views derived from WASM memory must be
+// re-read after any call that may allocate (memory growth detaches them).
 EMSCRIPTEN_KEEPALIVE
 void ad_mouse(int buttons, int dx, int dy)
 {
-    event_t ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.type = ev_mouse;
-    ev.data1 = buttons;
-    ev.data2 = dx;
-    ev.data3 = -dy;
-    D_PostEvent(&ev);
+    unsigned char mask;
+    if (!g_started || g_status != AD_STATUS_RUNNING)
+        return;
+    mask = (unsigned char)(buttons & 0xff);
+    g_mouse_pressed |= (unsigned char)(mask & (unsigned char)~g_mouse_held);
+    g_mouse_held = mask;
+    g_mouse_pending_dx += dx;
+    g_mouse_pending_dy += dy;
 }
 
 // ad_state() layout (int32_t fields, read with HEAP32):
