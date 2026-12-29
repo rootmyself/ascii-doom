@@ -36,7 +36,7 @@ test('clock keeps fractional ticks and discards excess backlog', () => {
 
 test('storage accepts only known grid and colour indices', () => {
   for (const bad of [null, '', ' ', '-1', '5', 'NaN', '1.5', '{}'])
-    assert.deepEqual(settings(bad,bad), {grid:2,theme:0})
+    assert.deepEqual(settings(bad,bad), {grid:3,theme:0})
   assert.deepEqual(settings('4','2'), {grid:4,theme:2})
 })
 

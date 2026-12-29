@@ -6,7 +6,7 @@ function index(raw: string | null, count: number, fallback: number) {
 }
 
 export function settings(grid: string | null, theme: string | null) {
-  return { grid: index(grid, grids.length, 2), theme: index(theme, themes.length, 0) }
+  return { grid: index(grid, grids.length, 3), theme: index(theme, themes.length, 0) }
 }
 
 export function clock() {

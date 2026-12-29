@@ -1,7 +1,7 @@
 :root { --ink: #73ff91; color: var(--ink); background: #050705; }
 body {
   margin: auto;
-  width: min(100% - 24px, 1220px);
+  width: calc(100% - 24px);
   height: 100dvh;
   display: grid;
   grid-template-rows: auto minmax(0,1fr) auto;
