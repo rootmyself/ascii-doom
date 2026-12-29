@@ -1,0 +1,60 @@
+name: Deploy ASCII DOOM to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: 7.0.5
+      - run: npm ci
+      - run: npm run build:engine
+      - name: Download Freedoom 0.13.0
+        run: |
+          curl --fail --location --silent --show-error \
+            --output "$RUNNER_TEMP/freedoom-0.13.0.zip" \
+            https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+          echo "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59  $RUNNER_TEMP/freedoom-0.13.0.zip" \
+            | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/freedoom-0.13.0.zip" -d "$RUNNER_TEMP/freedoom"
+      - name: Build site
+        run: npm run build -- --base=/ascii-doom/
+        env:
+          VITE_DEFAULT_WAD: freedoom1.wad
+      - name: Add Freedoom WAD and license
+        run: |
+          mkdir -p dist/wad
+          cp "$RUNNER_TEMP/freedoom/freedoom-0.13.0/freedoom1.wad" dist/wad/freedoom1.wad
+          cp "$RUNNER_TEMP/freedoom/freedoom-0.13.0/COPYING.txt" dist/wad/COPYING.txt
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
