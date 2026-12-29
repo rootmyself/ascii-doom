@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  Engine,
   GS_LEVEL,
   KEY_ENTER,
   KEY_ESCAPE,
