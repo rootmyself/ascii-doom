@@ -10,6 +10,7 @@ export interface Engine {
   _ad_message(): number
   _ad_state(): number
   _ad_framebuffer(): number
+  _ad_marks(): number
   _ad_palette(): number
   _ad_key(down: number, key: number): number
   _ad_mouse(buttons: number, dx: number, dy: number): void

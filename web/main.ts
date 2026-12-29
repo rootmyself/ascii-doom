@@ -75,9 +75,9 @@ function loop(now: number) {
       }
     }
     if (count) {
-      const ptr = m._ad_framebuffer(), palette = m._ad_palette()
+      const ptr = m._ad_framebuffer(), palette = m._ad_palette(), marks = m._ad_marks()
       const heap = m.HEAPU8
-      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024))
+      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
     frame = requestAnimationFrame(loop)
