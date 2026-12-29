@@ -132,29 +132,36 @@ function pictureSize(availableW: number, availableH: number, columns: number, ro
   const maxH = Math.floor(availableH / rows)
   if (!maxW || !maxH) {
     const scale = Math.min(availableW / 4, availableH / 3)
-    return { width: 4 * scale, height: 3 * scale }
+    return { width: Math.round(4 * scale), height: Math.round(3 * scale) }
   }
 
-  // 후보 너비가 작아지면 높이도 증가하지 않으므로 첫 허용 후보의 면적이 가장 크다.
+  // 허용 범위의 최대 높이는 너비와 함께 줄어들므로 가장 넓은 유효 너비에서 끝낸다.
   let best = { width: 0, height: 0 }
   let bestError = Infinity
   for (let w = maxW; w >= 1; w--) {
     const width = columns * w
-    const height = rows * Math.min(maxH, Math.max(1, Math.round(3 * width / (4 * rows))))
-    const error = Math.abs(3 * width - 4 * height) / (4 * height)
-    if (error <= .05) return { width, height }
-    if (error < bestError) {
-      best = { width, height }
-      bestError = error
+    for (let h = maxH; h >= 1; h--) {
+      const height = rows * h
+      const error = Math.abs(3 * width - 4 * height) / (4 * height)
+      if (error <= .05) return { width, height }
+      if (error < bestError || (error === bestError && width * height > best.width * best.height)) {
+        best = { width, height }
+        bestError = error
+      }
+      if (3 * width > 4 * height) break
     }
   }
   return best
 }
 
-function centreOffset(start: number, spare: number, dpr: number) {
-  const position = start * dpr + spare / 2
-  const shift = Math.round(position) - position
-  return Math.abs(shift) <= spare / 2 ? shift / dpr : 0
+function alignedAxis(origin: number, length: number, dpr: number) {
+  const start = Math.ceil(origin * dpr)
+  const available = Math.max(0, Math.floor((origin + length) * dpr) - start)
+  const centre = (origin + length / 2) * dpr
+  return {
+    available,
+    offset: (size: number) => (start + Math.round((available - size) / 2) + size / 2 - centre) / dpr,
+  }
 }
 
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
@@ -191,13 +198,13 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     const dpr = devicePixelRatio
     if (!previousBox || dpr !== previousDpr || box.width !== previousBox.width ||
         box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
-      const availableW = box.width * dpr, availableH = box.height * dpr
-      const size = pictureSize(availableW, availableH, columns, rows)
-      const width = Math.round(size.width), height = Math.round(size.height)
-      canvas.style.width = `${size.width / dpr}px`
-      canvas.style.height = `${size.height / dpr}px`
-      canvas.style.left = `${centreOffset(box.left, availableW - size.width, dpr)}px`
-      canvas.style.top = `${centreOffset(box.top, availableH - size.height, dpr)}px`
+      const x = alignedAxis(box.left, box.width, dpr)
+      const y = alignedAxis(box.top, box.height, dpr)
+      const { width, height } = pictureSize(x.available, y.available, columns, rows)
+      canvas.style.width = `${width / dpr}px`
+      canvas.style.height = `${height / dpr}px`
+      canvas.style.left = `${x.offset(width)}px`
+      canvas.style.top = `${y.offset(height)}px`
       w = Math.ceil(width / columns)
       h = Math.ceil(height / rows)
       if (!width || !height) {
