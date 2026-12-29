@@ -419,6 +419,21 @@ void I_SetPalette (byte* palette)
 #endif  // CMAP256
 }
 
+// ascii-doom: copy the active palette (gamma and tint already applied) as RGBA
+
+void I_GetPaletteRGBA (unsigned char *out)
+{
+    int i;
+
+    for (i = 0; i < 256; ++i)
+    {
+        out[i * 4 + 0] = colors[i].r;
+        out[i * 4 + 1] = colors[i].g;
+        out[i * 4 + 2] = colors[i].b;
+        out[i * 4 + 3] = 255;
+    }
+}
+
 // Given an RGB value, find the closest matching palette index.
 
 int I_GetPaletteIndex (int r, int g, int b)

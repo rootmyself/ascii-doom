@@ -1100,7 +1100,12 @@ static void D_Endoom(void)
 
     I_Endoom(endoom);
 
+#if defined(AD_PLATFORM_WEB)
+    // ascii-doom: I_Quit reports the quit event to the host; never exit()
+    (void)endoom;
+#else
 	exit(0);
+#endif
 }
 
 #if ORIGCODE
@@ -1177,6 +1182,14 @@ static void LoadIwadDeh(void)
 
 //
 // D_DoomMain
+// ascii-doom: I_AtExit expects void(void) but G_CheckDemoStatus returns
+// boolean, and calling it through the cast traps under wasm indirect-call
+// signature checks. Adapt the signature with a wrapper.
+static void D_CheckDemoStatusAtExit(void)
+{
+    G_CheckDemoStatus();
+}
+
 //
 void D_DoomMain (void)
 {
@@ -1528,7 +1541,7 @@ void D_DoomMain (void)
         printf("Playing demo %s.\n", file);
     }
 
-    I_AtExit((atexit_func_t) G_CheckDemoStatus, true);
+    I_AtExit(D_CheckDemoStatusAtExit, true);
 
     // Generate the WAD hash table.  Speed things up a bit.
     W_GenerateHashTable();

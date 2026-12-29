@@ -766,6 +766,11 @@ void TryRunTics (void)
 
     while (!PlayersInGame() || lowtic < gametic/ticdup + counts)
     {
+        // ascii-doom: singletics has no async net input and DG_SleepMs never
+        // advances the clock, so waiting here could spin forever.
+        if (singletics)
+            return;
+
 	NetUpdate ();
 
         lowtic = GetLowTic();

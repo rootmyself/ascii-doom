@@ -51,6 +51,12 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
+#if defined(AD_PLATFORM_WEB)
+// ascii-doom: host notification hooks implemented in engine/platform_web.c
+void AD_ReportQuit(void);
+void AD_ReportError(const char *message);
+#endif
+
 #ifdef __MACOSX__
 #include <CoreFoundation/CFUserNotification.h>
 #endif
@@ -257,6 +263,12 @@ void I_Quit (void)
         entry = entry->next;
     }
 
+#if defined(AD_PLATFORM_WEB)
+    // ascii-doom: hand the quit event to the host instead of exiting
+    AD_ReportQuit();
+    return;
+#endif
+
 #if ORIGCODE
     SDL_Quit();
 
@@ -402,6 +414,13 @@ void I_Error (char *error, ...)
 
         entry = entry->next;
     }
+
+#if defined(AD_PLATFORM_WEB)
+    // ascii-doom: hand the formatted error message to the host instead of
+    // opening a GUI dialog or calling exit() and aborting the WASM runtime
+    AD_ReportError(msgbuf);
+    return;
+#endif
 
     exit_gui_popup = !M_ParmExists("-nogui");
 
