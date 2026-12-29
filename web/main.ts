@@ -31,7 +31,7 @@ function configure() {
   try {
     draw = renderer(canvas, columns, rows, hue, name === originalTheme)
   } catch (error) {
-    fail((error instanceof Error ? error.message : 'WebGL2 화면을 준비하지 못했습니다.') + ' 페이지를 새로고침해 주세요.')
+    rendererFailure(error)
     return
   }
   document.documentElement.style.setProperty('--ink', hue)
@@ -76,6 +76,11 @@ function fail(text: string) {
   restart.hidden = true
 }
 
+function rendererFailure(error: unknown) {
+  const reason = error instanceof Error ? error.message : 'WebGL2 화면을 처리하지 못했습니다.'
+  fail(reason + ' 페이지를 새로고침해 주세요.')
+}
+
 // 기본 동작을 막지 않아 브라우저가 자동으로 컨텍스트를 복구하지 않게 한다.
 canvas.addEventListener('webglcontextlost', () => {
   if (!failed) fail('WebGL2 컨텍스트가 손실되었습니다. 페이지를 새로고침해 주세요.')
@@ -96,7 +101,12 @@ function loop(now: number) {
     if (count) {
       const ptr = m._ad_framebuffer(), palette = m._ad_palette(), marks = m._ad_marks()
       const heap = m.HEAPU8
-      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
+      try {
+        draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
+      } catch (error) {
+        rendererFailure(error)
+        return
+      }
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
     frame = requestAnimationFrame(loop)
