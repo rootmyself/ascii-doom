@@ -14,6 +14,7 @@ let generation = 0
 let frame = 0
 let due = clock()
 let draw: ReturnType<typeof renderer>
+let failed = false
 const input = controls(
   (pressed, key) => engine?._ad_key(+pressed, key),
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
@@ -24,11 +25,17 @@ try {
 } catch { /* 저장 공간 없이도 플레이할 수 있다. */ }
 
 function configure() {
+  if (failed) return
   const [columns, rows] = grids[prefs.grid]
   const [name, hue] = themes[prefs.theme]
+  try {
+    draw = renderer(canvas, columns, rows, hue, name === originalTheme)
+  } catch (error) {
+    fail((error instanceof Error ? error.message : 'WebGL2 화면을 준비하지 못했습니다.') + ' 페이지를 새로고침해 주세요.')
+    return
+  }
   document.documentElement.style.setProperty('--ink', hue)
   document.querySelector('output')!.textContent = `${columns}×${rows}  ${name}`
-  draw = renderer(canvas, columns, rows, hue, name === originalTheme)
   try {
     localStorage.setItem('grid', String(prefs.grid))
     localStorage.setItem('theme', name)
@@ -62,6 +69,18 @@ function stop(text: string, loading = false) {
   restart.hidden = loading
 }
 
+function fail(text: string) {
+  failed = true
+  generation++
+  stop(text)
+  restart.hidden = true
+}
+
+// 기본 동작을 막지 않아 브라우저가 자동으로 컨텍스트를 복구하지 않게 한다.
+canvas.addEventListener('webglcontextlost', () => {
+  if (!failed) fail('WebGL2 컨텍스트가 손실되었습니다. 페이지를 새로고침해 주세요.')
+})
+
 function loop(now: number) {
   const m = engine
   if (!m || document.hidden) return
@@ -87,11 +106,12 @@ function loop(now: number) {
 }
 
 async function load() {
+  if (failed) return
   const id = ++generation
   stop('게임을 불러오는 중…', true)
   try {
     const next = await start(file)
-    if (id !== generation) return
+    if (id !== generation || failed) return
     engine = next
     panel.hidden = true
     canvas.hidden = false
@@ -100,7 +120,7 @@ async function load() {
     due = clock()
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    if (id === generation) stop('불러오기 실패 · ' + (error instanceof Error ? error.message : error))
+    if (id === generation && !failed) stop('불러오기 실패 · ' + (error instanceof Error ? error.message : error))
   }
 }
 
