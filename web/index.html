@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASCII DOOM</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>ASCII DOOM</h1>
+    <output id="display"></output>
+    <label>WAD 선택 <kbd>\</kbd><input type="file" accept=".wad" aria-label="WAD 선택"></label>
+  </header>
+  <main>
+    <canvas tabindex="0" aria-label="둠 게임 화면"></canvas>
+    <section>
+      <p role="status">게임을 불러오는 중…</p>
+      <button hidden>다시 시작</button>
+    </section>
+  </main>
+  <footer>
+    <div>이동 <b>WASD / 방향키</b>　시점 <b>화면 클릭 후 마우스</b>　발사 <b>좌클릭 / J / Ctrl</b>　사용 <b>Space</b></div>
+    <div>메뉴 <b>Esc / Enter</b>　격자 <b>[ ]</b>　색상 <b>`</b>　전체 화면 <b>PageUp</b>　<b>Ctrl+W</b> 탭 닫힘 주의</div>
+  </footer>
+  <script type="module" src="/main.ts"></script>
+</body>
+</html>

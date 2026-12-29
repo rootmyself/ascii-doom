@@ -1,0 +1,180 @@
+import { start, message, type Engine } from './engine.ts'
+import { keyboard, binding } from './input.ts'
+import { renderer } from './render.ts'
+import { clock, grids, themes, settings } from './session.ts'
+
+const canvas = document.querySelector('canvas')!
+const panel = document.querySelector('section')!
+const status = document.querySelector('p')!
+const restart = document.querySelector('button')!
+const picker = document.querySelector('input')!
+let engine: Engine | undefined
+let file: File | undefined
+let generation = 0
+let frame = 0
+let due = clock()
+let draw: ReturnType<typeof renderer>
+let buttons = 0
+const keys = keyboard((pressed, key) => engine?._ad_key(+pressed, key))
+let prefs = settings(null, null)
+try {
+  prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'))
+} catch { /* 저장 공간 없이도 플레이할 수 있다. */ }
+
+function configure() {
+  const [columns, rows] = grids[prefs.grid]
+  const [name, hue] = themes[prefs.theme]
+  document.documentElement.style.setProperty('--ink', hue)
+  document.querySelector('output')!.textContent = `${columns}×${rows}  ${name}`
+  draw = renderer(canvas, columns, rows, hue)
+  try {
+    localStorage.setItem('grid', String(prefs.grid))
+    localStorage.setItem('theme', String(prefs.theme))
+  } catch { /* 현재 세션에만 적용한다. */ }
+}
+
+export function state() {
+  if (!engine) return []
+  const ptr = engine._ad_state()
+  return new Int32Array(engine.HEAPU8.buffer, ptr, 22)
+}
+
+function playing() {
+  const s = state()
+  return s[0] === 0 && !s[6]
+}
+
+function release() {
+  keys.release()
+  buttons = 0
+  engine?._ad_mouse(0, 0, 0)
+}
+
+function stop(text: string, loading = false) {
+  cancelAnimationFrame(frame)
+  release()
+  if (document.pointerLockElement) document.exitPointerLock()
+  engine = undefined
+  canvas.hidden = true
+  panel.hidden = false
+  status.textContent = text
+  restart.hidden = loading
+}
+
+function loop(now: number) {
+  const m = engine
+  if (!m || document.hidden) return
+  try {
+    const count = due(now)
+    for (let i = 0; i < count; i++) {
+      const result = m._ad_tick()
+      if (result) {
+        stop((result === 1 ? '게임을 종료했습니다. ' : '엔진 오류가 발생했습니다. ') + message(m))
+        return
+      }
+    }
+    if (count) {
+      const ptr = m._ad_framebuffer(), palette = m._ad_palette()
+      const heap = m.HEAPU8
+      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024))
+      if (document.pointerLockElement && (!playing() || state()[5])) document.exitPointerLock()
+    }
+    frame = requestAnimationFrame(loop)
+  } catch (error) {
+    stop('게임 실행 오류 · ' + error)
+  }
+}
+
+async function load() {
+  const id = ++generation
+  stop('게임을 불러오는 중…', true)
+  try {
+    const next = await start(file)
+    if (id !== generation) return
+    engine = next
+    panel.hidden = true
+    canvas.hidden = false
+    picker.blur()
+    restart.blur()
+    due = clock()
+    frame = requestAnimationFrame(loop)
+  } catch (error) {
+    if (id === generation) stop('불러오기 실패 · ' + (error instanceof Error ? error.message : error))
+  }
+}
+
+picker.onchange = () => {
+  if (!picker.files?.length) return
+  file = picker.files[0]
+  picker.value = ''
+  void load()
+}
+restart.onclick = load
+window.onblur = release
+document.onvisibilitychange = () => {
+  cancelAnimationFrame(frame)
+  release()
+  due = clock()
+  if (!document.hidden && engine) frame = requestAnimationFrame(loop)
+}
+window.onbeforeunload = event => {
+  if (playing()) {
+    event.preventDefault()
+    event.returnValue = true
+  }
+}
+
+const lock = (navigator as Navigator & {
+  keyboard?: { lock(codes: string[]): Promise<void>, unlock(): void }
+}).keyboard
+document.onfullscreenchange = () => {
+  if (document.fullscreenElement) void lock?.lock(['KeyW']).catch(() => {})
+  else lock?.unlock()
+}
+
+function shortcut(code: string) {
+  switch (code) {
+    case 'Backslash': picker.click(); return
+    case 'PageUp':
+      void (document.fullscreenElement ? document.exitFullscreen() :
+        document.documentElement.requestFullscreen()).catch(() => {})
+      return
+    case 'BracketLeft': prefs.grid = Math.max(0, prefs.grid - 1); break
+    case 'BracketRight': prefs.grid = Math.min(grids.length - 1, prefs.grid + 1); break
+    case 'Backquote': prefs.theme = (prefs.theme + 1) % themes.length; break
+  }
+  configure()
+}
+
+window.onkeydown = event => {
+  if (event.metaKey || event.target === picker || event.target === restart) return
+  const code = event.code
+  const menu = !!state()[5]
+  if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp'].includes(code)) {
+    event.preventDefault()
+    if (!event.repeat) shortcut(code)
+  } else if (engine && binding(code, menu) !== undefined) {
+    event.preventDefault()
+    if (!event.repeat) keys.down(code, menu)
+  }
+}
+window.onkeyup = event => keys.up(event.code)
+canvas.onclick = () => {
+  if (playing() && !state()[5] && !document.pointerLockElement)
+    void canvas.requestPointerLock()?.catch(() => {})
+}
+document.onpointerlockchange = () => {
+  if (!document.pointerLockElement) release()
+}
+document.onmousemove = event => {
+  if (document.pointerLockElement === canvas) engine?._ad_mouse(buttons, event.movementX, 0)
+}
+document.onmousedown = document.onmouseup = (event: MouseEvent) => {
+  if (document.pointerLockElement === canvas && event.button === 0) {
+    buttons = +(event.type === 'mousedown')
+    engine?._ad_mouse(buttons, 0, 0)
+  }
+}
+
+configure()
+void load()
