@@ -74,7 +74,7 @@ test('fetch-wad rejects archives over the compressed or inflated size caps', () 
   assert.throws(() => extractDoom1Wad(gz, { maxInflatedBytes: 256 }), /inflated.*exceeds/i);
 });
 
-test('fetch-wad stalled body hits the injectable deadline without internet', async () => {
+test('fetch-wad stalled body hits the injectable deadline without internet', { timeout: 5000 }, async () => {
   const tmp = makeTempDir('ad-fetch-stall-');
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/gzip' });
@@ -119,6 +119,13 @@ test('fetch-wad removes its temporary destination file when rename fails', async
     mkdirSync(dest);
     await assert.rejects(
       downloadWad({ url: `http://127.0.0.1:${port}/wad.tar.gz`, dest, deadlineMs: 10_000 }),
+      (err) => {
+        // Download, decompression and digest verification succeed; the
+        // failure must be the final rename onto an existing directory.
+        assert.equal(err.syscall, 'rename', `expected rename failure, got: ${err.message}`);
+        assert.ok(['EISDIR', 'ENOTDIR', 'EEXIST', 'EPERM'].includes(err.code), `unexpected error code ${err.code}`);
+        return true;
+      },
     );
     const leftovers = readdirSync(tmp.dir).filter((name) => name.includes('.tmp-'));
     assert.deepEqual(leftovers, [], 'temporary destination file was not removed');

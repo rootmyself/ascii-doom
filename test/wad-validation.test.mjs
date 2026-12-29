@@ -45,44 +45,52 @@ function writeTempWad(tmp, name, bytes) {
   return readFileSync(file);
 }
 
-async function expectInvalidWad(tmp, name, bytes, { wadPath = '/bad.wad' } = {}) {
+async function expectInvalidWad(tmp, name, bytes, expectedMessage, { wadPath = '/bad.wad' } = {}) {
   const wad = writeTempWad(tmp, name, bytes);
   const eng = await launchEngine(['-iwad', wadPath], { rawStart: true, wad, wadPath });
   assert.equal(eng.status, STATUS.ERROR, `${name}: expected status 2, got ${eng.status} (${eng.message()})`);
   const message = eng.message();
-  assert.ok(message.length > 5, `${name}: error message should be readable, got ${JSON.stringify(message)}`);
-  assert.match(message, /Wad file|truncated|directory|lump/i, `${name}: message was ${message}`);
+  assert.match(message, expectedMessage, `${name}: message was ${JSON.stringify(message)}`);
+  assert.match(message, /Wad file \/bad\.wad/, `${name}: message should identify the WAD file`);
   assert.equal(eng.M._ad_status(), STATUS.ERROR);
   assert.equal(eng.tick(), STATUS.ERROR, `${name}: error status should persist`);
 }
 
-test('malformed WADs are rejected with status 2 and readable messages', async () => {
+test('malformed WADs are rejected with status 2 and specific validation messages', async () => {
   const tmp = makeTempDir('ad-wad-invalid-');
   try {
     const tiny = makeTinyWad();
     const cases = [
-      ['bad-magic.wad', Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])],
-      ['tiny-trunc-3.wad', tiny.subarray(0, 3)],
-      ['tiny-trunc-6.wad', tiny.subarray(0, 6)],
-      ['tiny-trunc-11.wad', tiny.subarray(0, 11)],
-      ['tiny-trunc-12.wad', tiny.subarray(0, 12)],
-      ['tiny-trunc-dir.wad', tiny.subarray(0, 20)],
-      ['tiny-trunc-lump.wad', tiny.subarray(0, 30)],
-      ['dir-past-eof.wad', withHeader(tiny, { infotableofs: 4096 })],
-      ['dir-negative.wad', withHeader(tiny, { infotableofs: -16 })],
-      ['huge-lump-count.wad', withHeader(tiny, { numlumps: 0x7fffffff })],
-      ['negative-lump-count.wad', withHeader(tiny, { numlumps: -1 })],
-      ['lump-past-eof.wad', withLump(tiny, { filepos: 28, size: 1000 })],
-      ['lump-negative-size.wad', withLump(tiny, { size: -4 })],
-      ['lump-negative-offset.wad', withLump(tiny, { filepos: -1, size: 4 })],
-      ['lump-overflow.wad', withLump(tiny, { filepos: 0x7ffffff0, size: 0x100 })],
+      ['bad-magic.wad', Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), /doesn't have IWAD or PWAD id/],
+      ['tiny-trunc-3.wad', tiny.subarray(0, 3), /truncated: header needs 12 bytes, file has 3/],
+      ['tiny-trunc-6.wad', tiny.subarray(0, 6), /truncated: header needs 12 bytes, file has 6/],
+      ['tiny-trunc-11.wad', tiny.subarray(0, 11), /truncated: header needs 12 bytes, file has 11/],
+      ['tiny-trunc-12.wad', tiny.subarray(0, 12), /directory \(16 bytes\) exceeds file size \(12\)/],
+      ['tiny-trunc-dir.wad', tiny.subarray(0, 20), /directory at 12 \(16 bytes\) exceeds file size \(20\)/],
+      ['tiny-trunc-lump.wad', tiny.subarray(0, 30), /lump 0 \(offset 28, size 4\) exceeds file size \(30\)/],
+      ['dir-past-eof.wad', withHeader(tiny, { infotableofs: 4096 }), /directory at 4096 \(16 bytes\) exceeds file size \(32\)/],
+      ['dir-negative.wad', withHeader(tiny, { infotableofs: -16 }), /negative directory offset -16/],
+      ['huge-lump-count.wad', withHeader(tiny, { numlumps: 0x7fffffff }), /directory too large \(2147483647 lumps\)/],
+      ['negative-lump-count.wad', withHeader(tiny, { numlumps: -1 }), /negative lump count -1/],
+      ['lump-past-eof.wad', withLump(tiny, { filepos: 28, size: 1000 }), /lump 0 \(offset 28, size 1000\) exceeds file size \(32\)/],
+      ['lump-negative-size.wad', withLump(tiny, { size: -4 }), /lump 0 has negative size -4/],
+      ['lump-negative-offset.wad', withLump(tiny, { filepos: -1, size: 4 }), /lump 0 has negative offset -1/],
+      ['lump-overflow.wad', withLump(tiny, { filepos: 0x7ffffff0, size: 0x100 }), /lump 0 \(offset 2147483632, size 256\) exceeds file size \(32\)/],
     ];
     // Valid IWAD magic but truncated at several points of the real WAD.
-    for (const len of [4, 11, 12, 100, 2000000, 4190000]) {
-      cases.push([`doom1-trunc-${len}.wad`, wadBytes.subarray(0, len)]);
+    const doomCases = [
+      [4, /truncated: header needs 12 bytes, file has 4/],
+      [11, /truncated: header needs 12 bytes, file has 11/],
+      [12, /directory \(20224 bytes\) exceeds file size \(12\)/],
+      [100, /directory \(20224 bytes\) exceeds file size \(100\)/],
+      [2000000, /directory at 4175796 \(20224 bytes\) exceeds file size \(2000000\)/],
+      [4190000, /directory at 4175796 \(20224 bytes\) exceeds file size \(4190000\)/],
+    ];
+    for (const [len, expected] of doomCases) {
+      cases.push([`doom1-trunc-${len}.wad`, wadBytes.subarray(0, len), expected]);
     }
-    for (const [name, bytes] of cases) {
-      await expectInvalidWad(tmp, name, bytes);
+    for (const [name, bytes, expected] of cases) {
+      await expectInvalidWad(tmp, name, bytes, expected);
     }
   } finally {
     tmp.cleanup();
