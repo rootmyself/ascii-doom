@@ -41,20 +41,27 @@ export function sampler(columns: number, rows: number, { offsets, pixels, weight
 // Glyph density already shows brightness, so lift each colour's value until its
 // brightest channel is visible. Scaling all channels keeps hue and saturation.
 const liftFloor = 0.62
-export function lift(r: number, g: number, b: number) {
+export function lift(r: number, g: number, b: number, out: number[] = [0, 0, 0]) {
   const peak = Math.max(r, g, b)
-  if (!peak) return [0, 0, 0]
+  if (!peak) {
+    out[0] = out[1] = out[2] = 0
+    return out
+  }
   const scale = Math.max(1, liftFloor * 255 / peak)
-  return [r, g, b].map(value => Math.min(255, Math.round(value * scale)))
+  out[0] = Math.min(255, Math.round(r * scale))
+  out[1] = Math.min(255, Math.round(g * scale))
+  out[2] = Math.min(255, Math.round(b * scale))
+  return out
 }
 
-// 4 bits per channel keeps the number of cached colour strips small.
+// 16-step levels (0–255 rounded) give 17 values per channel, close to 4 bits.
 export function quantise(value: number) {
   return Math.min(255, Math.round(value / 16) * 16)
 }
 
 export function colourSampler(columns: number, rows: number, { offsets, pixels, weights } = layout(columns, rows)) {
   const cells = new Uint8Array(columns * rows * 3)
+  const lifted = [0, 0, 0]
   return (frame: Uint8Array, palette: Uint8Array) => {
     for (let i = 0; i < columns * rows; i++) {
       let r = 0, g = 0, b = 0
@@ -64,10 +71,10 @@ export function colourSampler(columns: number, rows: number, { offsets, pixels, 
         g += palette[at+1] * weight
         b += palette[at+2] * weight
       }
-      const [lr, lg, lb] = lift(r / 64000, g / 64000, b / 64000)
-      cells[i*3] = lr
-      cells[i*3+1] = lg
-      cells[i*3+2] = lb
+      lift(r / 64000, g / 64000, b / 64000, lifted)
+      cells[i*3] = lifted[0]
+      cells[i*3+1] = lifted[1]
+      cells[i*3+2] = lifted[2]
     }
     return cells
   }

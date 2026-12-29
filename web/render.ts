@@ -1,18 +1,40 @@
 import { colourSampler, composer, quantise, ramp, tiles } from './ascii.ts'
 
 const letterColours: Record<string, string> = { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }
+const letterInks: Record<string, string> = { R: '#000', B: '#fff', Y: '#000' }
+const letterStart = tiles.findIndex(({ style }) => style === 'letter')
+const glyphTiles = tiles.slice(0, letterStart)
+const letterTiles = tiles.slice(letterStart)
+const isLetterTile = new Uint8Array(tiles.length)
+for (let i = letterStart; i < tiles.length; i++) isLetterTile[i] = 1
+// Matches :root background in style.css. Opaque strips replace old cells with
+// one drawImage instead of a separate clearRect, while looking identical over
+// the transparent canvas.
+const pageBackground = '#050705'
+const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 
-function atlas(width: number, height: number, hue: string, original = false) {
+// Colour strips hold 33 glyph tiles each. At 1440px DPR2 the measured peak
+// working set is about 165 strips (4.1 MB) at 240×75 and 118 strips (1.7 MB) at
+// 320×100; turning through 160 frames touches 266/167 strips (6.6/2.5 MB).
+// 16 MiB holds 672 strips at 240×75 DPR2 and 1149 at 320×100, over 2× the
+// whole-turn working set, so a frame does not thrash while memory stays bounded.
+export const stripBudget = 16 * 1024 * 1024
+
+function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
   const strip = document.createElement('canvas')
-  strip.width = width * tiles.length
+  strip.width = width * list.length
   strip.height = height
   const pen = strip.getContext('2d')!
+  if (background) {
+    pen.fillStyle = background
+    pen.fillRect(0, 0, strip.width, strip.height)
+  }
   pen.fillStyle = hue
   pen.textAlign = 'center'
   pen.textBaseline = 'middle'
   const size = Math.min(height, width * 1.65)
   const face = (scale: number, weight: string) => `${weight} ${size * scale}px Menlo, Consolas, monospace`
-  tiles.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, i) => {
+  list.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, i) => {
     const bright = level / (ramp.length - 1)
     pen.save()
     pen.beginPath()
@@ -27,9 +49,14 @@ function atlas(width: number, height: number, hue: string, original = false) {
       pen.globalAlpha = 1
     }
     if (style === 'letter') {
-      if (original) pen.fillStyle = letterColours[glyph]
-      pen.fillRect(width * i, 0, width, height)
-      pen.fillStyle = '#000'
+      if (original) {
+        pen.fillStyle = letterColours[glyph]
+        pen.fillRect(width * i, 0, width, height)
+        pen.fillStyle = letterInks[glyph]
+      } else {
+        pen.fillRect(width * i, 0, width, height)
+        pen.fillStyle = '#000'
+      }
     }
     pen.fillText(glyph, width * (i - x + scale / 2), height * (scale / 2 - y), width * scale)
     pen.restore()
@@ -37,29 +64,95 @@ function atlas(width: number, height: number, hue: string, original = false) {
   return strip
 }
 
-export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false) {
+// A colour strip is the shared white glyph mask tinted in one fillRect, which
+// is much cheaper than painting 33 glyphs with fillText for every new colour.
+function tintStrip(mask: HTMLCanvasElement, width: number, height: number, colour: string) {
+  const strip = document.createElement('canvas')
+  strip.width = width * glyphTiles.length
+  strip.height = height
+  const pen = strip.getContext('2d')!
+  pen.drawImage(mask, 0, 0)
+  pen.globalCompositeOperation = 'source-in'
+  pen.fillStyle = colour
+  pen.fillRect(0, 0, strip.width, strip.height)
+  pen.globalCompositeOperation = 'destination-over'
+  pen.fillStyle = pageBackground
+  pen.fillRect(0, 0, strip.width, strip.height)
+  return strip
+}
+
+// Iteration order is recency order: a hit moves to the back, eviction takes the front.
+export class StripCache<T> {
+  private entries = new Map<number, T>()
+  private total = 0
+  readonly budget: number
+  private size: (value: T) => number
+  constructor(budget: number, size: (value: T) => number) {
+    this.budget = budget
+    this.size = size
+  }
+  get count() { return this.entries.size }
+  get used() { return this.total }
+  get(key: number) {
+    const value = this.entries.get(key)
+    if (value === undefined) return undefined
+    this.entries.delete(key)
+    this.entries.set(key, value)
+    return value
+  }
+  set(key: number, value: T) {
+    const bytes = this.size(value)
+    if (bytes > this.budget) {
+      this.clear()
+      return false
+    }
+    const previous = this.entries.get(key)
+    if (previous !== undefined) {
+      this.entries.delete(key)
+      this.total -= this.size(previous)
+    }
+    while (this.entries.size && this.total + bytes > this.budget) {
+      const oldest = this.entries.keys().next().value as number
+      const evicted = this.entries.get(oldest)!
+      this.entries.delete(oldest)
+      this.total -= this.size(evicted)
+    }
+    this.entries.set(key, value)
+    this.total += bytes
+    return true
+  }
+  clear() {
+    this.entries.clear()
+    this.total = 0
+  }
+}
+
+export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
   const ctx = canvas.getContext('2d')!
+  const clearRect = ctx.clearRect.bind(ctx)
+  const drawImage = ctx.drawImage.bind(ctx)
   const compose = composer(columns, rows)
   const sampleColour = original ? colourSampler(columns, rows) : undefined
   const shown = new Uint8Array(columns * rows)
   const shownColour = new Uint32Array(columns * rows)
-  const strips = new Map<number, HTMLCanvasElement>()
+  const xs = new Int32Array(columns + 1)
+  const ys = new Int32Array(rows + 1)
+  const sourceX = new Int32Array(tiles.length)
+  const strips = new StripCache<HTMLCanvasElement>(budget, strip => strip.width * strip.height * 4)
   let strip: HTMLCanvasElement | undefined
+  let letterStrip: HTMLCanvasElement | undefined
+  let maskStrip: HTMLCanvasElement | undefined
   let ready = false
   let w = 1, h = 1
 
   function stripFor(colour: number) {
-    let cached = strips.get(colour)
+    const cached = strips.get(colour)
     if (cached) return cached
     const r = colour >> 16 & 255, g = colour >> 8 & 255, b = colour & 255
-    cached = atlas(w, h, `rgb(${r},${g},${b})`, true)
-    // Older strips stay on screen; they are rebuilt only if a cell changes again.
-    if (strips.size >= 512) {
-      const oldest = strips.keys().next().value
-      if (oldest !== undefined) strips.delete(oldest)
-    }
-    strips.set(colour, cached)
-    return cached
+    const created = tintStrip(maskStrip!, w, h, `rgb(${r},${g},${b})`)
+    // Evicted strips stay on screen; they are rebuilt only if a cell changes again.
+    strips.set(colour, created)
+    return created
   }
 
   return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
@@ -72,37 +165,57 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     if (!ready || width !== canvas.width || height !== canvas.height) {
       canvas.width = width
       canvas.height = height
-      if (original) strips.clear()
-      else strip = atlas(w, h, hue)
+      if (original) {
+        strips.clear()
+        maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
+        letterStrip = paintStrip(letterTiles, w, h, '#000', true)
+      } else {
+        strip = paintStrip(tiles, w, h, hue, false, pageBackground)
+      }
+      for (let i = 0; i < letterStart; i++) sourceX[i] = i * w
+      for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (i - letterStart) * w
       ctx.imageSmoothingEnabled = false
-      ctx.clearRect(0, 0, width, height)
+      clearRect(0, 0, width, height)
       shown.fill(0)
       shownColour.fill(0)
       ready = true
     }
+    for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
+    for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
     const cells = compose(frame, palette, marks)
     const rgb = original ? sampleColour!(frame, palette) : undefined
+    let lastColour = -1
+    let lastStrip: HTMLCanvasElement | undefined
     for (let row = 0; row < rows; row++) {
-      const y = Math.round(row * height / rows)
-      const bottom = Math.round((row + 1) * height / rows)
+      const y = ys[row], bottom = ys[row + 1]
       for (let col = 0; col < columns; col++) {
         const i = row * columns + col
         const tile = cells[i]
+        const letter = original && tile !== 0 && isLetterTile[tile] === 1
         let colour = 0
-        if (rgb && tile && tiles[tile].style !== 'letter') {
+        if (rgb && tile && !letter) {
           const at = i * 3
-          colour = (quantise(rgb[at]) << 16) | (quantise(rgb[at+1]) << 8) | quantise(rgb[at+2])
+          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at+1]] << 8) | quantised[rgb[at+2]]
         }
         if (tile === shown[i] && (!rgb || colour === shownColour[i])) continue
-        const x = Math.round(col * width / columns)
-        const right = Math.round((col + 1) * width / columns)
-        if (shown[i]) ctx.clearRect(x, y, right - x, bottom - y)
+        const x = xs[col], right = xs[col + 1]
+        if (!tile) {
+          if (shown[i]) clearRect(x, y, right - x, bottom - y)
+          shown[i] = 0
+          shownColour[i] = 0
+          continue
+        }
         shown[i] = tile
         shownColour[i] = colour
-        if (tile) {
-          const source = original ? stripFor(colour) : strip!
-          ctx.drawImage(source, tile * w, 0, w, h, x, y, right - x, bottom - y)
+        let source: HTMLCanvasElement
+        if (!original) source = strip!
+        else if (letter) source = letterStrip!
+        else if (colour === lastColour && lastStrip) source = lastStrip
+        else {
+          source = lastStrip = stripFor(colour)
+          lastColour = colour
         }
+        drawImage(source, sourceX[tile], 0, w, h, x, y, right - x, bottom - y)
       }
     }
   }
