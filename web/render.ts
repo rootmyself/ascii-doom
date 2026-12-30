@@ -44,6 +44,21 @@ export function extraStrokeAlpha(alpha: number, compensation: number, bright: nu
   return Math.min(maxExtraAlpha, alpha * compensation * compensationGain * weight)
 }
 
+const originalGammaGain = 1.5
+
+// Original colours come from Doom's dark palette. Lift only their peak value
+// on dense cells, keeping every channel ratio (hue and saturation) intact.
+export function originalGamma(compensation: number) {
+  return 1 + Math.max(0, Math.min(1, compensation)) * originalGammaGain
+}
+
+export function boostOriginalColour(r: number, g: number, b: number, gamma: number): [number, number, number] {
+  const peak = Math.max(r, g, b)
+  if (!peak || !(gamma > 1)) return [r, g, b]
+  const scale = (peak / 255) ** (1 / gamma - 1)
+  return [r * scale, g * scale, b * scale]
+}
+
 function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
   const atlas = document.createElement('canvas')
   atlas.width = layout.width
@@ -172,6 +187,7 @@ uniform int uTileH;
 uniform int uAtlasColumns;
 uniform int uLetterStart;
 uniform int uOriginal;
+uniform float uOriginalGamma;
 uniform vec3 uPage;
 flat in uint vTile;
 flat in uint vColour;
@@ -194,6 +210,10 @@ void main() {
       return;
     }
     vec3 colour = vec3(float((vColour >> 16u) & 255u), float((vColour >> 8u) & 255u), float(vColour & 255u)) / 255.;
+    if (uOriginalGamma > 1.) {
+      float peak = max(colour.r, max(colour.g, colour.b));
+      if (peak > 0.) colour *= pow(peak, 1. / uOriginalGamma - 1.);
+    }
     outColor = vec4(mix(uPage, colour, tex.a), 1.);
     return;
   }
@@ -303,6 +323,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       atlasColumns: gl.getUniformLocation(program, 'uAtlasColumns'),
       letterStart: gl.getUniformLocation(program, 'uLetterStart'),
       original: gl.getUniformLocation(program, 'uOriginal'),
+      originalGamma: gl.getUniformLocation(program, 'uOriginalGamma'),
       page: gl.getUniformLocation(program, 'uPage'),
       atlas: gl.getUniformLocation(program, 'uAtlas'),
     }
@@ -373,6 +394,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           previousBox = undefined
           return
         }
+        gl.useProgram(gpu.program)
+        gl.uniform1f(uniforms.originalGamma, original ? originalGamma(cellCompensation(w, h)) : 1)
         if (!previousBox || width !== canvas.width || height !== canvas.height) {
           canvas.width = width
           canvas.height = height

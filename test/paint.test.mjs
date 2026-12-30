@@ -732,3 +732,55 @@ test('compensated scene levels keep strict ordering at full compensation k=1', (
   assert.equal(combined[13], 1)
   assert.equal(extraStrokeAlpha(1, 1, 0, true), extraStrokeAlpha(1, 1, 1, false))
 })
+
+test('original colour boost preserves hue, black and shading order without clipping', () => {
+  const { originalGamma, boostOriginalColour, cellCompensation } = rendererModule
+  assert.equal(typeof originalGamma, 'function')
+  assert.equal(typeof boostOriginalColour, 'function')
+  assert.equal(originalGamma(0), 1)
+  assert.ok(originalGamma(cellCompensation(4, 10)) > originalGamma(cellCompensation(7, 8)))
+  assert.ok(originalGamma(cellCompensation(7, 8)) > 1)
+  const gamma = originalGamma(cellCompensation(5, 6))
+  assert.ok(gamma > 1.5)
+  assert.deepEqual(boostOriginalColour(0, 0, 0, gamma), [0, 0, 0])
+  assert.deepEqual(boostOriginalColour(120, 60, 30, 1), [120, 60, 30])
+  const dark = boostOriginalColour(160, 80, 40, gamma)
+  assert.ok(dark[0] > 190, `dark-mid peak ${dark[0]}`)
+  assert.ok(Math.abs(dark[1] / dark[0] - .5) < 1e-9)
+  assert.ok(Math.abs(dark[2] / dark[0] - .25) < 1e-9)
+  assert.ok(dark[0] < 255 && dark[1] < 255 && dark[2] < 255)
+  const greys = [100, 160, 200, 240, 255].map(v => boostOriginalColour(v, v, v, gamma)[0])
+  for (let i = 1; i < greys.length; i++) assert.ok(greys[i] > greys[i - 1], `grey order ${i}`)
+  assert.equal(greys[4], 255)
+})
+
+test('original boost scales with cell size, leaves mono and large cells unchanged', () => {
+  const { originalGamma, cellCompensation } = rendererModule
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  const touchDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
+  created = []
+  const small = fakeWebGL2()
+  const smallCanvas = screenCanvas({ width: 1560, height: 1170 }, small.gl)
+  smallCanvas.ownerDocument = touchDocument
+  renderer(smallCanvas, 320, 200, '#f3f3f3', true)(frame, palette, marks)
+  assert.deepEqual([small.record.uniforms.uTileW, small.record.uniforms.uTileH], [5, 6])
+  const expected = originalGamma(cellCompensation(5, 6))
+  assert.ok(expected > 1.5)
+  assert.ok(Math.abs(small.record.uniforms.uOriginalGamma - expected) < 1e-9)
+
+  const mono = fakeWebGL2()
+  const monoCanvas = screenCanvas({ width: 1560, height: 1170 }, mono.gl)
+  monoCanvas.ownerDocument = touchDocument
+  renderer(monoCanvas, 320, 200, '#73ff91', false)(frame, palette, marks)
+  assert.equal(mono.record.uniforms.uOriginalGamma, 1)
+  const monoCells = mono.record.uploads.at(-1)
+  for (let i = 0; i < 320 * 200; i++) assert.equal(monoCells[i * 2 + 1], 0)
+
+  const large = fakeWebGL2()
+  const largeCanvas = screenCanvas({ width: 800, height: 575 }, large.gl)
+  renderer(largeCanvas, 80, 25, '#f3f3f3', true)(frame, palette, marks)
+  assert.deepEqual([large.record.uniforms.uTileW, large.record.uniforms.uTileH], [10, 23])
+  assert.equal(large.record.uniforms.uOriginalGamma, 1)
+})

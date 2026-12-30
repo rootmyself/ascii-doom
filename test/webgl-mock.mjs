@@ -57,6 +57,7 @@ export function fakeWebGL2({ maxTextureSize = 8192 } = {}) {
       record.program = program
     },
     uniform1i(location, value) { record.uniforms[location.name] = value },
+    uniform1f(location, value) { record.uniforms[location.name] = value },
     uniform3f(location, ...values) { record.uniforms[location.name] = values },
     disable(capability) { record.disabled = capability },
     getParameter(parameter) {
