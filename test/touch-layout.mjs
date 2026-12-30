@@ -26,6 +26,33 @@ export function checkTouchLayout() {
       throw Error('Turn stick covers messages or status bar')
   }
   checkTurn()
+  const label = turn.querySelector('span')
+  for (const stick of [turn, document.querySelector('[data-action="stick"]')]) {
+    const r = stick.getBoundingClientRect()
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    const send = (type, dx, dy) => stick.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, pointerType: 'touch', pointerId: 99, clientX: x + dx, clientY: y + dy,
+    }))
+    // 합성 이벤트는 브라우저가 관리하는 실제 포인터를 캡처할 수 없다.
+    stick.setPointerCapture = () => {}
+    try {
+      send('pointerdown', 0, 0)
+      for (const dx of [100, -100, 0]) {
+        send('pointermove', dx, dx === 0 ? 100 : 0)
+        const k = stick.querySelector('i').getBoundingClientRect()
+        const distance = Math.hypot(k.left + k.width / 2 - x, k.top + k.height / 2 - y)
+        if (distance + k.width / 2 > Math.min(r.width, r.height) / 2 || k.right > fire.getBoundingClientRect().left)
+          throw Error('Knob exceeds stick boundary')
+        if (dx && distance < 10) throw Error('Knob did not move')
+        if (stick === turn && label && label.getBoundingClientRect().bottom >= k.top)
+          throw Error('Turn label overlaps knob')
+      }
+    } finally {
+      send('pointercancel', 0, 0)
+      delete stick.setPointerCapture
+    }
+  }
+  if (!label?.offsetWidth || label.textContent !== 'Turn') throw Error('Missing visible Turn label')
   const buttons = [...document.querySelectorAll('#pad button')].filter(b => b.offsetWidth)
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
   for (const button of buttons) {

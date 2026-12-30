@@ -88,10 +88,18 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
   box-sizing: border-box;
 }
 #pad [data-action=turnStick] {
+  position: relative;
   grid-column: 2;
   justify-self: end;
   margin-right: calc(var(--size) * .78 + var(--gap));
   background: linear-gradient(currentColor,currentColor) center/88% 1px no-repeat, #05070599;
+}
+#pad [data-action=turnStick] span {
+  position: absolute;
+  top: 7%;
+  font-size: min(1em, calc(var(--size) * .18));
+  line-height: 1;
+  pointer-events: none;
 }
 #pad [data-action=stick] {
   grid-column: 1;
