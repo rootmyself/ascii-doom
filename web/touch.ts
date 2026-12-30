@@ -1,23 +1,23 @@
 import type { controls } from './input.ts'
 
 type Input = ReturnType<typeof controls>
-type Point = { action: string, x: number, y: number }
+type Point = { action: string, x: number, y: number, directions: string[] }
 
-export function gestures(input: Input, paint: (x: number, y: number) => void) {
+export function gestures(input: Input, paint: (action: string, x: number, y: number) => void) {
   const points = new Map<number, Point>()
-  let directions: string[] = []
-  function steer(next: string[]) {
-    for (const code of directions) if (!next.includes(code)) input.up(code, 'stick')
-    for (const code of next) if (!directions.includes(code)) input.down(code, false, 'stick')
-    directions = next
+  const isStick = (action: string) => action === 'stick' || action === 'turnStick'
+  function steer(point: Point, next: string[]) {
+    for (const code of point.directions) if (!next.includes(code)) input.up(code, point.action)
+    for (const code of next) if (!point.directions.includes(code)) input.down(code, false, point.action)
+    point.directions = next
   }
   function end(id: number) {
     const point = points.get(id)
     if (!point) return
     points.delete(id)
-    if (point.action === 'stick') {
-      steer([])
-      paint(0, 0)
+    if (isStick(point.action)) {
+      steer(point, [])
+      paint(point.action, 0, 0)
     } else if (point.action === 'fire') {
       if (![...points.values()].some(p => p.action === 'fire')) input.fire(false, 'touch')
     } else if (point.action !== 'turn') input.up(point.action, String(id))
@@ -25,23 +25,25 @@ export function gestures(input: Input, paint: (x: number, y: number) => void) {
   return {
     start(id: number, action: string, x: number, y: number, menu: boolean) {
       end(id)
-      if (action === 'stick' && [...points.values()].some(p => p.action === action)) return
-      points.set(id, { action, x, y })
+      if (isStick(action) && [...points.values()].some(p => p.action === action)) return
+      points.set(id, { action, x, y, directions: [] })
       if (action === 'fire') input.fire(true, 'touch')
-      else if (action !== 'stick' && action !== 'turn') input.down(action, menu, String(id))
+      else if (!isStick(action) && action !== 'turn') input.down(action, menu, String(id))
     },
     move(id: number, x: number, y: number, menu: boolean) {
       const p = points.get(id)
       if (!p) return
-      const dx = x - p.x, dy = y - p.y
-      if (p.action === 'stick') {
+      const dx = x - p.x
+      if (isStick(p.action)) {
+        const turning = p.action === 'turnStick'
+        const dy = turning ? 0 : y - p.y
         const scale = Math.max(1, Math.hypot(dx, dy) / 34)
-        paint(dx / scale, dy / scale)
+        paint(p.action, dx / scale, dy / scale)
         const next = []
         if (Math.abs(dx) / scale > 10)
-          next.push(menu ? (dx < 0 ? 'ArrowLeft' : 'ArrowRight') : (dx < 0 ? 'KeyA' : 'KeyD'))
+          next.push(menu || turning ? (dx < 0 ? 'ArrowLeft' : 'ArrowRight') : (dx < 0 ? 'KeyA' : 'KeyD'))
         if (Math.abs(dy) / scale > 10) next.push(dy < 0 ? 'ArrowUp' : 'ArrowDown')
-        steer(next)
+        steer(p, next)
       } else if (p.action === 'turn' || p.action === 'fire') {
         const delta = Math.round(dx)
         if (delta) input.move(delta)
@@ -56,14 +58,16 @@ export function gestures(input: Input, paint: (x: number, y: number) => void) {
 export function touch(input: Input, shortcut: (code: string) => void) {
   const root = document.documentElement
   const pad = document.querySelector<HTMLElement>('#pad')!
-  const stick = pad.querySelector<HTMLElement>('i')!
+  const stick = pad.querySelector<HTMLElement>('[data-action="stick"] i')!
+  const turnStick = pad.querySelector<HTMLElement>('[data-action="turnStick"] i')!
   const weapons = pad.querySelector<HTMLElement>('#weapons')!
   const run = pad.querySelector('button[data-action="run"]')!
   const weapon = pad.querySelector('button[data-action="weapon"]')!
   const full = pad.querySelector<HTMLButtonElement>('button[data-action="PageUp"]')!
   full.hidden = !document.fullscreenEnabled || !root.requestFullscreen
-  const pointers = gestures(input, (x, y) => {
-    stick.style.transform = `translate(${x}px,${y}px)`
+  const pointers = gestures(input, (action, x, y) => {
+    const knob = action === 'turnStick' ? turnStick : stick
+    knob.style.transform = `translate(${x}px,${y}px)`
   })
   let playing = false, menu = false, running = false
   let lastLevelTime = 0
