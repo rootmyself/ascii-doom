@@ -17,13 +17,26 @@ The live demo includes free game data from **Freedoom** (`freedoom1.wad`) as the
 - Lets you load another Doom IWAD with Open WAD (`\`)
 - Saves grid and color settings in the browser's `localStorage`
 
-Current limitations: **There is no audio (sound effects or music).** Mobile touch controls are also unsupported.
+Current limitations: **There is no audio (sound effects or music).**
 
 ## Known issues
 
 - If WebGL2 is unavailable or the WebGL2 context is lost, a message replaces the game screen. Reload the page to try again.
 
 ## Controls
+
+### Touch
+
+Controls appear on coarse-pointer devices or after the first touch. In portrait they sit below the game. In landscape they overlay the sides of the screen.
+
+- Drag the left stick to move and strafe, or to navigate menus. Use Menu, Enter, Y and N to respond to prompts.
+- Drag horizontally on the right to turn. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
+- Tap Weapon to choose 1–7, Map to toggle the map, or Run to toggle running. Run starts off and resets when controls are released on interruptions, menu changes or closing the weapon panel.
+- Use Color and Grid −/+ to change the display. Open WAD loads another IWAD.
+
+Touch the game screen during play to enter fullscreen, including after leaving it. The Fullscreen button also toggles it. On browsers without element fullscreen, such as iPhone Safari, the title and help stay hidden during play but browser controls may remain visible.
+
+### Keyboard and mouse
 
 | Action | Input |
 |---|---|
@@ -43,7 +56,7 @@ Be careful with `Ctrl+W`. It can close the browser tab. In fullscreen mode, the 
 
 Requirements:
 
-- A desktop browser with WebGL2 support, such as Chrome
+- A desktop or mobile browser with WebGL2 support, such as Chrome
 - Node.js 22 or later and npm
 - Emscripten 7.0.5 (`emcc` must be on your `PATH`)
 

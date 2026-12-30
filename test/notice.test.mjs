@@ -15,7 +15,7 @@ export function start(file) { return globalThis.__noticeStart(file) }
 const modules = makeTempDir('ascii-notice-')
 // 임시 디렉터리도 ESM 패키지 범위를 갖게 해 상위 package.json 설정과 무관하게 .ts 모듈을 읽는다.
 writeFileSync(join(modules.dir, 'package.json'), '{"type":"module"}')
-for (const name of ['main.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
+for (const name of ['main.ts', 'touch.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
   writeFileSync(join(modules.dir, name), readFileSync(join(ROOT, 'web', name)))
 writeFileSync(join(modules.dir, 'engine.ts'), engineSource)
 

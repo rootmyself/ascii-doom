@@ -1,3 +1,4 @@
+import { touch } from './touch.ts'
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
@@ -19,6 +20,11 @@ const input = controls(
   (pressed, key) => engine?._ad_key(+pressed, key),
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
 )
+const pad = document.querySelector('#pad') ? touch(input, shortcut) : undefined
+function release() {
+  pad?.release()
+  input.release()
+}
 let prefs = settings(null, null)
 try {
   prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'))
@@ -60,7 +66,8 @@ function exitLock() {
 
 function stop(text: string, loading = false) {
   cancelAnimationFrame(frame)
-  input.release()
+  pad?.sync(false, false)
+  release()
   if (document.pointerLockElement) exitLock()
   engine = undefined
   canvas.hidden = true
@@ -97,6 +104,10 @@ function loop(now: number) {
       if (result) {
         stop((result === 1 ? 'Game ended. ' : 'An engine error occurred. ') + message(m))
         return
+      }
+      if (pad) {
+        const s = state()
+        pad.sync(s[0] === 0 && !s[6], !!s[5])
       }
     }
     if (count) {
@@ -142,10 +153,10 @@ picker.onchange = () => {
   void load()
 }
 restart.onclick = load
-window.onblur = input.release
+window.onblur = release
 document.onvisibilitychange = () => {
   cancelAnimationFrame(frame)
-  input.release()
+  release()
   due = clock()
   if (!document.hidden && engine) frame = requestAnimationFrame(loop)
 }
@@ -168,6 +179,7 @@ function shortcut(code: string) {
   switch (code) {
     case 'Backslash': picker.click(); return
     case 'PageUp':
+      if (!document.documentElement.requestFullscreen) return
       void (document.fullscreenElement ? document.exitFullscreen() :
         document.documentElement.requestFullscreen()).catch(() => {})
       return
@@ -180,6 +192,7 @@ function shortcut(code: string) {
 
 window.onkeydown = event => {
   if (event.metaKey || event.target === picker || event.target === restart) return
+  if ((event.target as HTMLElement)?.tagName === 'BUTTON' && ['Space','Enter'].includes(event.code)) return
   const code = event.code
   const menu = !!state()[5]
   if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp'].includes(code)) {
@@ -191,9 +204,10 @@ window.onkeydown = event => {
   }
 }
 window.onkeyup = event => input.up(event.code)
-canvas.onclick = () => {
+canvas.onclick = event => {
+  if ((event as PointerEvent).pointerType === 'touch' || document.documentElement.classList?.contains('touch')) return
   if (playing() && !state()[5] && !document.pointerLockElement)
-    void canvas.requestPointerLock()?.catch(() => {})
+    void canvas.requestPointerLock?.()?.catch(() => {})
 }
 document.onpointerlockchange = () => {
   input.lockChanged(document.pointerLockElement === canvas, playing(), !!state()[5])
