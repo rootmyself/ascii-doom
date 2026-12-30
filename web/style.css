@@ -108,6 +108,14 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
   .touch main { margin-top: calc(var(--target) + 2 * var(--gap)); }
   #pad .display button { flex: none; }
 }
+@media (orientation: landscape) and (max-height: 300px) {
+  #pad #weapons {
+    top: auto;
+    bottom: var(--gap);
+    transform: translateX(-50%);
+    width: min(360px, 100% - 2 * var(--size) - 4 * var(--gap));
+  }
+}
 @media (orientation: portrait) {
   .touch body { grid-template-rows: auto minmax(0, 75vw) minmax(min(54dvh, 440px),1fr); }
   .touch #pad { grid-area: 3 / 1; grid-template-rows: auto auto 1fr auto minmax(0,1.8fr); border-top: 1px solid; }
@@ -125,5 +133,13 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
     background: transparent;
   }
   #pad .actions, #pad [data-action=fire] { z-index: 1; }
-  #pad #weapons { z-index: 2; }
+  #pad #weapons {
+    grid-area: 3 / 1 / 4 / 3;
+    position: relative;
+    inset: auto;
+    transform: none;
+    place-self: center;
+    width: min(100%,400px);
+    z-index: 2;
+  }
 }

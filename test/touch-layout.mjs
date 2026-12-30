@@ -8,6 +8,9 @@ export function checkTouchLayout() {
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
   for (const button of buttons) {
     const r = button.getBoundingClientRect()
+    if (button.matches('.movement button, .actions button') &&
+        document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== button)
+      throw Error('Blocked control: ' + button.textContent)
     if (panel.contains(button) && (button.offsetWidth < 45 || button.offsetHeight < 45 ||
         button.offsetLeft + button.offsetWidth > panel.clientWidth + 1))
       throw Error('Clipped or undersized weapon: ' + button.textContent)
