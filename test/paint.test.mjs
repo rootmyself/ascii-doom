@@ -747,14 +747,18 @@ test('original boost table stays bounded and preserves hue, black and shading or
     return [table[row + r], table[row + g], table[row + b]]
   }
   assert.deepEqual(lookup(0, 0, 0), [0, 0, 0])
-  const [r, g, b] = lookup(160, 80, 40)
+  const [r, g, b] = lookup(160, 80, 48)
   assert.ok(r >= 192 && r <= 224, `dark-mid peak ${r}`)
-  assert.ok(Math.abs(g / r - .5) < .06)
-  assert.ok(Math.abs(b / r - .25) < .06)
+  assert.ok(Math.abs(g / r - .5) < .02)
+  assert.ok(Math.abs(b / r - .3) < .02)
   assert.ok(r < 255 && g < 255 && b < 255)
   const greys = [64, 128, 192, 240, 255].map(v => lookup(v, v, v)[0])
   for (let i = 1; i < greys.length; i++) assert.ok(greys[i] > greys[i - 1], `grey order ${i}`)
   assert.equal(greys[4], 255)
+  const levels = [...Array.from({ length: 16 }, (_, i) => i * 16), 255]
+  const peaks = levels.map(v => lookup(v, v, v)[0])
+  for (let i = 1; i < peaks.length; i++) assert.ok(peaks[i] > peaks[i - 1], `peak level ${levels[i]}`)
+  assert.equal(new Set(peaks).size, levels.length)
 })
 
 test('uploaded Original data boosts only small cells; mono and large cells stay raw', () => {
@@ -771,7 +775,7 @@ test('uploaded Original data boosts only small cells; mono and large cells stay 
   assert.deepEqual([small.record.uniforms.uTileW, small.record.uniforms.uTileH], [5, 6])
   const boosted = small.record.uploads.at(-1)
   assert.ok(boosted[0] > 0 && boosted[0] < letterStart)
-  assert.equal(boosted[1], 0xd06030)
+  assert.equal(boosted[1], 0xc9643c)
 
   const mono = fakeWebGL2()
   const monoCanvas = screenCanvas({ width: 1560, height: 1170 }, mono.gl)
@@ -794,7 +798,7 @@ test('uploaded Original data boosts only small cells; mono and large cells stay 
   resizeCanvas.ownerDocument = { documentElement: { classList: { contains: name => touch && name === 'touch' } } }
   const draw = renderer(resizeCanvas, 320, 200, '#f3f3f3', true)
   draw(frame, palette, marks)
-  assert.equal(resize.record.uploads.at(-1)[1], 0xd06030)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xc9643c)
   touch = false
   Object.assign(view, { width: 6400, height: 4800 })
   draw(frame, palette, marks)
@@ -803,7 +807,7 @@ test('uploaded Original data boosts only small cells; mono and large cells stay 
   touch = true
   Object.assign(view, { width: 1560, height: 1170 })
   draw(frame, palette, marks)
-  assert.equal(resize.record.uploads.at(-1)[1], 0xd06030)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xc9643c)
 
   const gridChange = fakeWebGL2()
   const gridCanvas = screenCanvas({ width: 1560, height: 1170 }, gridChange.gl)

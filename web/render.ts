@@ -53,7 +53,8 @@ export function originalGamma(compensation: number) {
   return 1 + Math.max(0, Math.min(1, compensation)) * originalGammaGain
 }
 
-// Maps (peak << 8) | channel to the quantised channel value after the lift.
+// Maps already-rounded (peak << 8) | channel to the boosted byte value without
+// a second 16-step quantise, so base hues and all peak levels stay distinct.
 // Rebuilt only when the cell gamma changes, so each frame is a table lookup.
 export function originalBoostTable(gamma: number) {
   const table = new Uint8Array(256 * 256)
@@ -61,7 +62,7 @@ export function originalBoostTable(gamma: number) {
     const scale = (peak / 255) ** (1 / gamma - 1)
     const row = peak << 8
     for (let channel = 0; channel <= peak; channel++)
-      table[row + channel] = quantised[Math.min(255, Math.round(channel * scale))]
+      table[row + channel] = Math.min(255, Math.round(channel * scale))
   }
   return table
 }
@@ -435,12 +436,12 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
         let colour = 0
         if (rgb && tile && isLetterTile[tile] !== 1) {
           const at = i * 3
-          const r = rgb[at], g = rgb[at + 1], b = rgb[at + 2]
+          const r = quantised[rgb[at]], g = quantised[rgb[at + 1]], b = quantised[rgb[at + 2]]
           if (boostTable) {
             const row = Math.max(r, g, b) << 8
             colour = (boostTable[row + r] << 16) | (boostTable[row + g] << 8) | boostTable[row + b]
           } else {
-            colour = (quantised[r] << 16) | (quantised[g] << 8) | quantised[b]
+            colour = (r << 16) | (g << 8) | b
           }
         }
         const at = i * 2
