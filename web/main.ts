@@ -1,6 +1,6 @@
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
-import { renderer } from './render.ts'
+import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
 
 const canvas = document.querySelector('canvas')!
@@ -14,6 +14,7 @@ let generation = 0
 let frame = 0
 let due = clock()
 let draw: ReturnType<typeof renderer>
+let failed = false
 const input = controls(
   (pressed, key) => engine?._ad_key(+pressed, key),
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
@@ -24,11 +25,17 @@ try {
 } catch { /* 저장 공간 없이도 플레이할 수 있다. */ }
 
 function configure() {
+  if (failed) return
   const [columns, rows] = grids[prefs.grid]
   const [name, hue] = themes[prefs.theme]
+  try {
+    draw = renderer(canvas, columns, rows, hue, name === originalTheme)
+  } catch (error) {
+    rendererFailure(error)
+    return
+  }
   document.documentElement.style.setProperty('--ink', hue)
   document.querySelector('output')!.textContent = `${columns}×${rows}  ${name}`
-  draw = renderer(canvas, columns, rows, hue, name === originalTheme)
   try {
     localStorage.setItem('grid', String(prefs.grid))
     localStorage.setItem('theme', name)
@@ -62,6 +69,24 @@ function stop(text: string, loading = false) {
   restart.hidden = loading
 }
 
+function fail(text: string) {
+  failed = true
+  generation++
+  dispose(canvas)
+  stop(text)
+  restart.hidden = true
+}
+
+function rendererFailure(error: unknown) {
+  const reason = error instanceof Error ? error.message : 'WebGL2 rendering failed.'
+  fail(reason + ' Reload the page.')
+}
+
+// 기본 동작을 막지 않아 브라우저가 자동으로 컨텍스트를 복구하지 않게 한다.
+canvas.addEventListener('webglcontextlost', () => {
+  if (!failed) fail('WebGL2 context lost. Reload the page.')
+})
+
 function loop(now: number) {
   const m = engine
   if (!m || document.hidden) return
@@ -70,28 +95,34 @@ function loop(now: number) {
     for (let i = 0; i < count; i++) {
       const result = m._ad_tick()
       if (result) {
-        stop((result === 1 ? '게임을 종료했습니다. ' : '엔진 오류가 발생했습니다. ') + message(m))
+        stop((result === 1 ? 'Game ended. ' : 'An engine error occurred. ') + message(m))
         return
       }
     }
     if (count) {
       const ptr = m._ad_framebuffer(), palette = m._ad_palette(), marks = m._ad_marks()
       const heap = m.HEAPU8
-      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
+      try {
+        draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
+      } catch (error) {
+        rendererFailure(error)
+        return
+      }
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    stop('게임 실행 오류 · ' + error)
+    stop('Game error · ' + error)
   }
 }
 
 async function load() {
+  if (failed) return
   const id = ++generation
-  stop('게임을 불러오는 중…', true)
+  stop('Loading game…', true)
   try {
     const next = await start(file)
-    if (id !== generation) return
+    if (id !== generation || failed) return
     engine = next
     panel.hidden = true
     canvas.hidden = false
@@ -100,7 +131,7 @@ async function load() {
     due = clock()
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    if (id === generation) stop('불러오기 실패 · ' + (error instanceof Error ? error.message : error))
+    if (id === generation && !failed) stop('Loading failed · ' + (error instanceof Error ? error.message : error))
   }
 }
 

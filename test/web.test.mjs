@@ -38,8 +38,8 @@ test('storage accepts only known grid indices and colour names', () => {
   for (const bad of [null, '', ' ', '-1', '7', 'NaN', '1.5', '{}'])
     assert.deepEqual(settings(bad,bad), {grid:3,theme:0})
   for (let i = 0; i < grids.length; i++)
-    assert.deepEqual(settings(String(i),'원색'), {grid:i,theme:0})
-  assert.deepEqual(settings('2','흰색'), {grid:2,theme:3})
+    assert.deepEqual(settings(String(i),'Original'), {grid:i,theme:0})
+  assert.deepEqual(settings('2','White'), {grid:2,theme:3})
 })
 
 test('dense grids append to the existing list without moving stored indices', () => {
@@ -50,12 +50,20 @@ test('dense grids append to the existing list without moving stored indices', ()
 })
 
 test('original colours are first and default, and old theme indices keep their colour', () => {
-  assert.equal(themes[0][0], '원색')
+  assert.equal(themes[0][0], 'Original')
   assert.equal(settings(null, null).theme, 0)
-  for (const [old, name] of [['0', '녹색'], ['1', '호박색'], ['2', '흰색']])
+  for (const [old, name] of [['0', 'Green'], ['1', 'Amber'], ['2', 'White']])
     assert.equal(themes[settings(null, old).theme][0], name)
   for (const bad of ['3', '4', '5', '-1'])
     assert.equal(settings(null, bad).theme, 0)
+})
+
+test('테마 이름을 영어로 바꿔도 한글 이름으로 저장한 색상이 유지된다', () => {
+  for (const [old, name] of [['원색', 'Original'], ['녹색', 'Green'], ['호박색', 'Amber'], ['흰색', 'White']]) {
+    const theme = settings(null, old).theme
+    assert.equal(themes[theme][0], name)
+    assert.equal(settings(null, name).theme, theme)
+  }
 })
 
 test('web W moves and J fires in WASM E1M1', async () => {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,18 +10,18 @@
   <header>
     <h1>ASCII DOOM</h1>
     <output id="display"></output>
-    <label>WAD 선택 <kbd>\</kbd><input type="file" accept=".wad" aria-label="WAD 선택"></label>
+    <label>Open WAD <kbd>\</kbd><input type="file" accept=".wad" aria-label="Open WAD"></label>
   </header>
   <main>
-    <canvas tabindex="0" aria-label="둠 게임 화면"></canvas>
+    <canvas tabindex="0" aria-label="Doom game screen"></canvas>
     <section>
-      <p role="status">게임을 불러오는 중…</p>
-      <button hidden>다시 시작</button>
+      <p role="status">Loading game…</p>
+      <button hidden>Restart</button>
     </section>
   </main>
   <footer>
-    <div>이동 <b>WASD / 방향키</b>　시점 <b>화면 클릭 후 마우스</b>　발사&nbsp;<b>좌클릭 / J / Ctrl</b>　사용 <b>Space</b></div>
-    <div>메뉴 <b>Esc / Enter</b>　격자 <b>[ ]</b>　색상 <b>`</b>　전체 화면 <b>PageUp</b>　<b>Ctrl+W</b> 탭 닫힘 주의</div>
+    <div>Move&nbsp;<b>WASD / arrows</b>　Turn&nbsp;<b>Click, then move mouse</b>　Fire&nbsp;<b>Left click / J / Ctrl</b>　Use&nbsp;<b>Space</b></div>
+    <div>Menu&nbsp;<b>Esc / Enter</b>　Grid&nbsp;<b>[ ]</b>　Color&nbsp;<b>`</b>　Fullscreen&nbsp;<b>PageUp</b>　<b>Ctrl+W</b>&nbsp;may&nbsp;close&nbsp;the&nbsp;tab</div>
   </footer>
   <script type="module" src="/main.ts"></script>
 </body>

@@ -1,8 +1,9 @@
 import { grids } from '../web/session.ts'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderer, StripCache } from '../web/render.ts'
+import { renderer } from '../web/render.ts'
 import { mark, tiles } from '../web/ascii.ts'
+import { fakeWebGL2 } from './webgl-mock.mjs'
 
 const glyphCount = tiles.filter(tile => tile.style !== 'letter').length
 const letterStart = tiles.findIndex(tile => tile.style === 'letter')
@@ -15,7 +16,7 @@ let created = []
 globalThis.document = {
   createElement(tag) {
     assert.equal(tag, 'canvas')
-    const canvas = fakeCanvas()
+    const canvas = stripCanvas()
     created.push(canvas)
     return canvas
   },
@@ -27,26 +28,38 @@ after(() => {
   else globalThis.devicePixelRatio = oldDpr
 })
 
-function fakeCanvas(view = { width: 0, height: 0 }) {
+function stripCanvas() {
   const calls = [], stack = []
+  let rect = null, clip = null
   const ctx = {
     fillStyle: '#000', globalAlpha: 1, font: '', textAlign: 'start', textBaseline: 'alphabetic',
     imageSmoothingEnabled: true, globalCompositeOperation: 'source-over',
-    save() { stack.push({ fillStyle: this.fillStyle, globalAlpha: this.globalAlpha, font: this.font }) },
-    restore() { Object.assign(this, stack.pop() ?? {}) },
-    beginPath() {}, rect() {}, clip() {},
-    fillRect(x, y, w, h) { calls.push({ op: 'fillRect', x, y, w, h, fillStyle: this.fillStyle }) },
-    fillText(text, x, y, max) { calls.push({ op: 'fillText', text, x, y, max, fillStyle: this.fillStyle }) },
-    clearRect(x, y, w, h) { calls.push({ op: 'clearRect', x, y, w, h }) },
-    drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh) {
-      calls.push({ op: 'drawImage', image, sx, sy, sw, sh, dx, dy, dw, dh })
+    save() { stack.push({ fillStyle: this.fillStyle, globalAlpha: this.globalAlpha, font: this.font, clip }) },
+    restore() {
+      const state = stack.pop() ?? {}
+      this.fillStyle = state.fillStyle ?? '#000'
+      this.globalAlpha = state.globalAlpha ?? 1
+      this.font = state.font ?? ''
+      clip = state.clip ?? null
     },
+    beginPath() {},
+    rect(x, y, w, h) { rect = { x, y, w, h } },
+    clip() { clip = rect },
+    fillRect(x, y, w, h) { calls.push({ op: 'fillRect', x, y, w, h, fillStyle: this.fillStyle, clip }) },
+    fillText(text, x, y, max) { calls.push({ op: 'fillText', text, x, y, max, fillStyle: this.fillStyle, clip }) },
+    drawImage(...args) { calls.push({ op: 'drawImage', image: args[0], args }) },
   }
   return {
-    width: 0, height: 0, calls, view, style: {},
-    parentElement: { getBoundingClientRect: () => ({ left: 0, top: 0, ...view }) },
+    width: 0, height: 0, calls,
     getContext(type) { assert.equal(type, '2d'); return ctx },
-    getBoundingClientRect() { return { width: this.view.width, height: this.view.height } },
+  }
+}
+
+function screenCanvas(view = { width: 0, height: 0 }, gl) {
+  return {
+    width: 0, height: 0, style: {}, view,
+    parentElement: { getBoundingClientRect: () => ({ left: 0, top: 0, ...view }) },
+    getContext(type) { assert.equal(type, 'webgl2'); return gl },
   }
 }
 
@@ -60,67 +73,94 @@ function fillCell(frame, value, col, row, columns = 80, rows = 25) {
   for (let y = y0; y < y1; y++) frame.fill(value, y * 320 + x0, y * 320 + x1)
 }
 
-test('original letter strip uses fixed R/B/Y backgrounds and white B glyph', () => {
+function slotOf(slot, columns, tileW, tileH) {
+  const col = slot % columns, row = (slot - col) / columns
+  return { x: col * tileW, y: row * tileH, w: tileW, h: tileH }
+}
+
+test('original tile atlas uses fixed R/B/Y backgrounds and white B glyph', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 250 })
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   frame.fill(1)
   palette.set([255, 255, 255], 4)
   draw(frame, palette, marks)
 
-  const letterStrip = created.find(strip => strip.width === 4 * letterCount)
-  assert.ok(letterStrip)
-  const fills = letterStrip.calls.filter(call => call.op === 'fillRect')
-  for (const colour of ['#ff0000', '#0000ff', '#ffff00'])
-    assert.ok(fills.some(call => call.fillStyle === colour), colour)
+  assert.equal(created.length, 1)
+  const atlas = created[0]
+  assert.equal(atlas, record.atlases[0])
+  assert.equal(atlas.width, 4 * tiles.length)
+  assert.equal(atlas.height, 10)
+  assert.equal(record.uniforms.uOriginal, 1)
+  assert.equal(record.uniforms.uAtlasColumns, tiles.length)
 
-  const texts = letterStrip.calls.filter(call => call.op === 'fillText')
-  for (const [glyph, ink] of [['R', '#000'], ['B', '#fff'], ['Y', '#000']]) {
-    const hits = texts.filter(call => call.text === glyph)
-    assert.ok(hits.length > 0, glyph)
-    assert.ok(hits.every(call => call.fillStyle === ink), glyph)
+  for (const [glyph, background, ink] of [
+    ['R', '#ff0000', '#000'],
+    ['B', '#0000ff', '#fff'],
+    ['Y', '#ffff00', '#000'],
+  ]) {
+    const slot = tiles.findIndex(tile => tile.style === 'letter' && tile.glyph === glyph && tile.scale === 1)
+    const box = slotOf(slot, tiles.length, 4, 10)
+    const fills = atlas.calls.filter(call => call.op === 'fillRect' && call.clip &&
+      call.clip.x === box.x && call.clip.y === box.y && call.fillStyle === background)
+    assert.ok(fills.length > 0, glyph)
+    const texts = atlas.calls.filter(call => call.op === 'fillText' && call.clip &&
+      call.clip.x === box.x && call.clip.y === box.y && call.text === glyph)
+    assert.equal(texts.length, 1, glyph)
+    assert.equal(texts[0].fillStyle, ink, glyph)
   }
-  // Colour strips hold only the non-letter tiles.
-  assert.ok(created.some(strip => strip.width === 4 * glyphCount))
 })
 
-test('size change clears and fully repaints the canvas', () => {
+test('size change rebuilds the atlas and uploads every cell even when unchanged', () => {
   created = []
+  const { gl, record } = fakeWebGL2()
   const view = { width: 320, height: 250 }
-  const canvas = fakeCanvas(view)
+  const canvas = screenCanvas(view, gl)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   frame.fill(1)
   palette.set([255, 255, 255], 4)
   draw(frame, palette, marks)
   const total = 80 * 25
-  assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, total)
+  assert.deepEqual([canvas.width, canvas.height], [320, 250])
+  assert.equal(record.draws.length, 1)
+  assert.equal(record.draws[0].instances, total)
+  assert.equal(record.atlases.length, 1)
+  assert.equal(record.uploads.length, 1)
 
-  canvas.calls.length = 0
+  record.draws.length = 0
   draw(frame, palette, marks)
-  assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, 0)
-  assert.equal(canvas.calls.filter(call => call.op === 'clearRect').length, 0)
+  assert.equal(record.uploads.length, 1)
+  assert.equal(record.draws.length, 1)
+  assert.equal(record.atlases.length, 1)
 
   const before = created.length
   view.width = 640
   view.height = 475
-  canvas.calls.length = 0
+  record.draws.length = 0
   draw(frame, palette, marks)
-  assert.equal(canvas.width, 640)
-  assert.equal(canvas.height, 475)
-  assert.ok(canvas.calls.some(call => call.op === 'clearRect' && call.w === 640 && call.h === 475))
-  assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, total)
-  assert.ok(created.length > before)
+  assert.deepEqual([canvas.width, canvas.height], [640, 475])
+  assert.deepEqual(record.viewports.at(-1), [0, 0, 640, 475])
+  assert.equal(record.atlases.length, 2)
+  assert.equal(record.atlases[1].width, 8 * tiles.length)
+  assert.equal(record.atlases[1].height, 19)
+  assert.equal(record.draws.length, 1)
+  assert.equal(record.draws[0].instances, total)
+  assert.equal(record.uploads.length, 2)
   const rebuilt = created.slice(before)
-  assert.ok(rebuilt.some(strip => strip.width === 8 * letterCount))
-  assert.ok(rebuilt.some(strip => strip.width === 8 * glyphCount))
+  assert.equal(rebuilt.length, 1)
+  assert.equal(rebuilt[0].width, 8 * tiles.length)
+  assert.equal(rebuilt[0].height, 19)
 })
 
-test('monochrome path builds one hue strip and redraws only changed cells', () => {
+test('monochrome path builds one hue atlas and uploads only changed cells', () => {
   created = []
-  const canvas = fakeCanvas({ width: 320, height: 250 })
-  const draw = renderer(canvas, 80, 25, '#73ff91', false)
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  const hue = '#73ff91'
+  const draw = renderer(canvas, 80, 25, hue, false)
   const { frame, palette, marks } = blank()
   frame.fill(1)
   palette.set([255, 0, 0], 4)
@@ -128,70 +168,197 @@ test('monochrome path builds one hue strip and redraws only changed cells', () =
   assert.equal(created.length, 1)
   const strip = created[0]
   assert.equal(strip.width, 4 * tiles.length)
+  assert.equal(record.atlases.length, 1)
+  assert.equal(record.atlases[0], strip)
+  assert.equal(record.uniforms.uOriginal, 0)
+  assert.equal(record.uniforms.uAtlasColumns, tiles.length)
   const texts = strip.calls.filter(call => call.op === 'fillText')
-  assert.ok(texts.some(call => call.fillStyle === '#73ff91'))
-  const draws = canvas.calls.filter(call => call.op === 'drawImage')
-  assert.equal(draws.length, 80 * 25)
-  assert.ok(draws.every(call => call.image === strip && call.sw === 4 && call.sh === 10))
-  canvas.calls.length = 0
+  assert.ok(texts.some(call => call.fillStyle === hue))
+  assert.equal(record.draws.length, 1)
+  assert.equal(record.draws[0].instances, 80 * 25)
+  const cells = record.uploads[0]
+  for (let i = 0; i < 80 * 25; i++) {
+    assert.ok(cells[i * 2] < tiles.length)
+    assert.equal(cells[i * 2 + 1], 0)
+  }
+  record.draws.length = 0
   draw(frame, palette, marks)
-  assert.equal(canvas.calls.filter(call => call.op === 'drawImage').length, 0)
+  assert.equal(record.uploads.length, 1)
+  assert.equal(record.draws.length, 1)
 })
 
-test('strip cache refreshes recency and bounds bytes', () => {
-  const cache = new StripCache(20, value => value.bytes)
-  const a = { bytes: 10 }, b = { bytes: 10 }, c = { bytes: 10 }, d = { bytes: 10 }
-  assert.equal(cache.set(1, a), true)
-  assert.equal(cache.set(2, b), true)
-  assert.equal(cache.get(1), a)
-  assert.equal(cache.set(3, c), true)
-  assert.equal(cache.get(2), undefined)
-  assert.equal(cache.used, 20)
-  assert.equal(cache.get(1), a)
-  assert.equal(cache.get(3), c)
-  assert.equal(cache.set(4, d), true)
-  assert.equal(cache.get(1), undefined)
-  assert.equal(cache.get(3), c)
-  assert.equal(cache.get(4), d)
-
-  const variable = new StripCache(25, value => value.bytes)
-  assert.equal(variable.set(1, { bytes: 10 }), true)
-  assert.equal(variable.set(2, { bytes: 10 }), true)
-  assert.ok(variable.get(1))
-  assert.equal(variable.set(3, { bytes: 15 }), true)
-  assert.equal(variable.used, 25)
-  assert.equal(variable.get(2), undefined)
-  assert.ok(variable.get(1) && variable.get(3))
-
-  const tiny = new StripCache(5, value => value.bytes)
-  assert.equal(tiny.set(1, { bytes: 10 }), false)
-  assert.equal(tiny.used, 0)
-  assert.equal(tiny.count, 0)
-})
-
-test('renderer evicts least recently used colour strips by byte budget', () => {
+test('atlas layout wraps tiles within MAX_TEXTURE_SIZE and rejects impossible layouts', () => {
   created = []
-  const canvas = fakeCanvas({ width: 80, height: 25 })
-  const budget = 2 * glyphCount * 1 * 4
-  const draw = renderer(canvas, 80, 25, '#f3f3f3', true, budget)
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 6000, height: 4500 }, gl)
+  const draw = renderer(canvas, 80, 25, '#fff')
+  const { frame, palette, marks } = blank()
+  draw(frame, palette, marks)
+  const columns = record.uniforms.uAtlasColumns
+  const tileW = record.uniforms.uTileW, tileH = record.uniforms.uTileH
+  const atlas = record.atlases.at(-1)
+  assert.equal(tileW, 75)
+  assert.equal(tileH, 180)
+  assert.ok(atlas.width <= 8192 && atlas.height <= 8192)
+  assert.equal(columns, Math.min(tiles.length, Math.floor(8192 / tileW)))
+  assert.ok(columns < tiles.length)
+  assert.equal(atlas.width, columns * tileW)
+  assert.equal(atlas.height, Math.ceil(tiles.length / columns) * tileH)
+  const paintedSlots = new Set()
+  for (const call of atlas.calls.filter(call => call.op === 'fillText')) {
+    assert.ok(call.clip)
+    assert.ok(call.clip.x >= 0 && call.clip.x + call.clip.w <= atlas.width)
+    assert.ok(call.clip.y >= 0 && call.clip.y + call.clip.h <= atlas.height)
+    assert.equal(call.clip.x % tileW, 0)
+    assert.equal(call.clip.y % tileH, 0)
+    paintedSlots.add((call.clip.y / tileH) * columns + call.clip.x / tileW)
+  }
+  assert.equal(paintedSlots.size, tiles.length)
+  assert.ok(atlas.calls.some(call => call.op === 'fillText' && call.clip.y > 0))
+
+  for (const maxTextureSize of [16, 4]) {
+    created = []
+    const small = fakeWebGL2({ maxTextureSize })
+    const smallCanvas = screenCanvas({ width: 320, height: 250 }, small.gl)
+    const smallDraw = renderer(smallCanvas, 80, 25, '#fff')
+    assert.throws(() => smallDraw(frame, palette, marks), /WebGL2 atlas/)
+    assert.equal(small.record.atlases.length, 0)
+    assert.equal(created.length, 0)
+  }
+})
+
+test('GPU setup and atlas upload errors throw and GPU checks are per upload', () => {
+  const { gl, record, live } = fakeWebGL2()
+  gl.nextError = gl.OUT_OF_MEMORY
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  assert.throws(() => renderer(canvas, 80, 25, '#fff'), /WebGL2 GPU initialization failed/)
+  assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
+  assert.equal(live.shader.size, 0)
+  assert.equal(record.program, null)
+  assert.equal(record.boundVao, null)
+  assert.equal(record.boundBuffer, null)
+  assert.equal(record.boundTexture, null)
+
+  const upload = fakeWebGL2()
+  const uploadCanvas = screenCanvas({ width: 320, height: 250 }, upload.gl)
+  const draw = renderer(uploadCanvas, 80, 25, '#fff')
+  const { frame, palette, marks } = blank()
+  assert.equal(upload.record.getErrors.length, 1)
+  upload.gl.nextError = upload.gl.OUT_OF_MEMORY
+  assert.throws(() => draw(frame, palette, marks), /WebGL2 atlas upload failed/)
+  assert.equal(upload.record.atlases.length, 1)
+
+  const healthy = fakeWebGL2()
+  const view = { width: 320, height: 250 }
+  const healthyCanvas = screenCanvas(view, healthy.gl)
+  const healthyDraw = renderer(healthyCanvas, 80, 25, '#fff')
+  healthyDraw(frame, palette, marks)
+  assert.equal(healthy.record.getErrors.length, 2)
+  healthyDraw(frame, palette, marks)
+  assert.equal(healthy.record.getErrors.length, 2)
+  view.width = 640
+  view.height = 475
+  healthyDraw(frame, palette, marks)
+  assert.equal(healthy.record.getErrors.length, 3)
+})
+
+test('repeated renderer creation keeps one live set of GPU objects', () => {
+  const { gl, record, live } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  for (const [columns, rows, hue, original] of [
+    [80, 25, '#73ff91', false],
+    [240, 75, '#f3f3f3', true],
+    [320, 200, '#ffbe53', false],
+    [160, 50, '#f3f3f3', true],
+  ]) {
+    renderer(canvas, columns, rows, hue, original)
+    assert.deepEqual(gl.liveCounts(), { program: 1, buffer: 1, vao: 1, texture: 1 })
+    assert.equal(live.shader.size, 0)
+    assert.equal(record.deferredProgramDeletes, 0)
+  }
+})
+
+test('failed renderer creation releases partially created GPU objects', () => {
+  const { gl, record, live } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  renderer(canvas, 80, 25, '#fff')
+  assert.deepEqual(gl.liveCounts(), { program: 1, buffer: 1, vao: 1, texture: 1 })
+
+  gl.failTextureOnce = true
+  assert.throws(() => renderer(canvas, 80, 25, '#fff'), /WebGL2/)
+  assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
+  assert.equal(live.shader.size, 0)
+  assert.equal(record.deferredProgramDeletes, 0)
+  assert.equal(record.program, null)
+  assert.equal(record.boundVao, null)
+  assert.equal(record.boundBuffer, null)
+  assert.equal(record.boundTexture, null)
+
+  gl.failLinkOnce = true
+  assert.throws(() => renderer(canvas, 80, 25, '#fff'), /WebGL2/)
+  assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
+  assert.equal(live.shader.size, 0)
+  assert.equal(record.deferredProgramDeletes, 0)
+  assert.equal(record.program, null)
+  assert.equal(record.boundVao, null)
+  assert.equal(record.boundBuffer, null)
+  assert.equal(record.boundTexture, null)
+})
+
+test('renderer throws without WebGL2 and ignores frames after context loss', () => {
+  const unavailable = screenCanvas({ width: 320, height: 250 }, null)
+  assert.throws(() => renderer(unavailable, 80, 25, '#fff'), error => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /WebGL2/)
+    assert.match(error.message, /is unavailable/)
+    return true
+  })
+
+  const { gl, record } = fakeWebGL2()
+  const draw = renderer(screenCanvas({ width: 320, height: 250 }, gl), 80, 25, '#fff')
+  const { frame, palette, marks } = blank()
+  record.lost = true
+  draw(frame, palette, marks)
+  assert.equal(record.draws.length, 0)
+  assert.equal(record.uploads.length, 0)
+  assert.equal(record.atlases.length, 0)
+})
+
+test('original colours follow lift and quantise per cell and letter cells skip tint', () => {
+  created = []
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   palette.set([255, 0, 0], 4)
-  palette.set([0, 0, 255], 8)
-  palette.set([0, 255, 0], 12)
+  palette.set([0, 255, 0], 8)
+  palette.set([0, 0, 255], 12)
+  palette.set([100, 0, 0], 16)
   frame.fill(1)
-  draw(frame, palette, marks)
-  const base = created.length
   fillCell(frame, 2, 0, 0)
-  draw(frame, palette, marks)
-  assert.equal(created.length, base + 1)
   fillCell(frame, 3, 1, 0)
+  fillCell(frame, 4, 3, 0)
+  fillBlock(marks, mark.redKey, 5, 4, 6, 6)
+  fillBlock(marks, mark.blueKey, 30, 4, 6, 6)
+  fillBlock(marks, mark.yellowKey, 55, 4, 6, 6)
   draw(frame, palette, marks)
-  assert.equal(created.length, base + 2)
-  fillCell(frame, 1, 0, 0)
-  draw(frame, palette, marks)
-  assert.equal(created.length, base + 3)
-  draw(frame, palette, marks)
-  assert.equal(created.length, base + 3)
+
+  const cells = record.uploads.at(-1)
+  const cell = (col, row) => (row * 80 + col) * 2
+  assert.equal(cells[cell(0, 0) + 1], 0x00ff00)
+  assert.equal(cells[cell(1, 0) + 1], 0x0000ff)
+  assert.equal(cells[cell(2, 0) + 1], 0xff0000)
+  assert.equal(cells[cell(3, 0) + 1], 0xa00000)
+  assert.ok(cells[cell(0, 0)] > 0 && cells[cell(0, 0)] < letterStart)
+
+  const glyphs = new Set()
+  for (let i = 0; i < 80 * 25; i++) {
+    const tile = cells[i * 2]
+    if (tile < letterStart) continue
+    assert.equal(cells[i * 2 + 1], 0)
+    glyphs.add(tiles[tile].glyph)
+  }
+  assert.deepEqual([...glyphs].sort(), ['B', 'R', 'Y'])
 })
 
 function fillBlock(buffer, value, col, row, width, height, columns = 80, rows = 25) {
@@ -209,39 +376,99 @@ function letterScene() {
   return { frame, palette, marks }
 }
 
-test('drawImage letter source rects match the slots painted by each strip layout', () => {
+test('cell letter tile indices match the slots painted by each atlas layout', () => {
   const w = 4
   for (const original of [false, true]) {
     created = []
-    const canvas = fakeCanvas({ width: 320, height: 250 })
+    const { gl, record } = fakeWebGL2()
+    const canvas = screenCanvas({ width: 320, height: 250 }, gl)
     const hue = '#73ff91'
     const draw = renderer(canvas, 80, 25, hue, original)
     const { frame, palette, marks } = letterScene()
     draw(frame, palette, marks)
 
-    const strip = original ? created.find(canvas => canvas.width === w * letterCount) : created[0]
-    assert.ok(strip, original ? 'letter strip' : 'mono strip')
-    if (!original) assert.equal(created.length, 1)
-
-    const draws = canvas.calls.filter(call => call.op === 'drawImage')
-    const letterDraws = draws.filter(call => original
-      ? call.image === strip
-      : call.image === strip && call.sx / w >= letterStart)
+    assert.equal(created.length, 1)
+    const strip = created[0]
+    const columns = record.uniforms.uAtlasColumns
+    const cells = record.uploads.at(-1)
     const seen = new Set()
-    for (const call of letterDraws) {
-      assert.equal(call.image, strip)
-      assert.equal(call.sx % w, 0)
-      const slot = call.sx / w
-      const glyph = original ? tiles[letterStart + slot].glyph : tiles[slot].glyph
+    for (let i = 0; i < 80 * 25; i++) {
+      const tile = cells[i * 2]
+      if (tile < letterStart) continue
+      assert.ok(tile < tiles.length)
+      const slot = tile
+      const glyph = tiles[tile].glyph
       assert.ok(glyph === 'R' || glyph === 'B' || glyph === 'Y', `slot ${slot} painted ${glyph}`)
       seen.add(glyph)
-      const texts = strip.calls.filter(c => c.op === 'fillText' && c.x >= slot * w && c.x < (slot + 1) * w)
+      const box = slotOf(slot, columns, w, 10)
+      const texts = strip.calls.filter(c => c.op === 'fillText' && c.clip &&
+        c.clip.x === box.x && c.clip.y === box.y && c.clip.w === w && c.clip.h === 10)
       assert.equal(texts.length, 1, `one glyph at slot ${slot}`)
       assert.equal(texts[0].text, glyph)
       const background = original ? { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }[glyph] : hue
-      assert.ok(strip.calls.some(c => c.op === 'fillRect' && c.x === slot * w && c.fillStyle === background))
+      assert.ok(strip.calls.some(c => c.op === 'fillRect' && c.clip &&
+        c.clip.x === box.x && c.clip.y === box.y && c.fillStyle === background))
     }
     assert.deepEqual([...seen].sort(), ['B', 'R', 'Y'])
+  }
+})
+
+test('cell buffer row-major order and placement uniforms match known cells', () => {
+  try {
+    for (const [columns, rows, view, dpr] of [
+      [80, 25, { width: 320, height: 250 }, 1],
+      [160, 50, { width: 1440, height: 1080 }, 1],
+      [320, 200, { width: 1600, height: 1200 }, 1],
+      [320, 100, { width: 366, height: 292 }, 2],
+    ]) {
+      globalThis.devicePixelRatio = dpr
+      const { gl, record } = fakeWebGL2()
+      const canvas = screenCanvas(view, gl)
+      const draw = renderer(canvas, columns, rows, '#fff', true)
+      const { frame, palette, marks } = blank()
+      palette.set([255, 0, 0], 4)
+      palette.set([0, 255, 0], 8)
+      palette.set([0, 0, 255], 12)
+      palette.set([255, 255, 255], 16)
+      frame.fill(1)
+      const targets = [
+        [1, 1, 2, 11, 0x00ff00],
+        [columns - 1, rows - 1, 3, 3, 0x0000ff],
+        [columns - 2, 1, 4, 13, 0xffffff],
+      ]
+      for (const [col, row, value] of targets) fillCell(frame, value, col, row, columns, rows)
+      draw(frame, palette, marks)
+
+      const cells = record.uploads.at(-1)
+      const at = (col, row) => (row * columns + col) * 2
+      for (const [col, row, , tile, colour] of targets) {
+        assert.equal(cells[at(col, row)], tile, `${columns}x${rows} cell ${col},${row} tile`)
+        assert.equal(cells[at(col, row) + 1], colour, `${columns}x${rows} cell ${col},${row} colour`)
+      }
+      assert.equal(cells[at(0, 0)], 6)
+      assert.equal(cells[at(0, 0) + 1], 0xff0000)
+      assert.equal(cells[at(columns - 1, 0)], 6)
+      assert.equal(cells[at(columns - 1, 0) + 1], 0xff0000)
+
+      const u = record.uniforms
+      const tileW = Math.ceil(canvas.width / columns)
+      const tileH = Math.ceil(canvas.height / rows)
+      const layoutColumns = Math.min(tiles.length, Math.floor(gl.maxTextureSize / tileW))
+      assert.equal(u.uColumns, columns)
+      assert.equal(u.uRows, rows)
+      assert.equal(u.uWidth, canvas.width)
+      assert.equal(u.uHeight, canvas.height)
+      assert.equal(u.uTileW, tileW)
+      assert.equal(u.uTileH, tileH)
+      assert.equal(u.uAtlasColumns, layoutColumns)
+      assert.equal(u.uLetterStart, letterStart)
+      assert.equal(u.uOriginal, 1)
+      assert.equal(record.atlases.at(-1).width, layoutColumns * tileW)
+      assert.equal(record.atlases.at(-1).height, Math.ceil(tiles.length / layoutColumns) * tileH)
+      assert.equal(record.draws.at(-1).instances, columns * rows)
+    }
+  } finally {
+    globalThis.devicePixelRatio = 1
   }
 })
 
@@ -251,19 +478,31 @@ test('every grid uses uniform integer tiles at the largest acceptable aspect fit
   palette.set([255, 255, 255], 4)
   try {
     for (const [width, height] of [[1906, 1430], [1440, 1080], [366, 292]]) {
-      const canvas = fakeCanvas({ width, height })
+      const { gl, record } = fakeWebGL2()
+      const canvas = screenCanvas({ width, height }, gl)
       for (const dpr of [1, 2]) {
         globalThis.devicePixelRatio = dpr
         for (const [columns, rows] of grids) {
-          canvas.calls.length = 0
+          record.draws.length = 0
+          record.atlases.length = 0
           renderer(canvas, columns, rows, '#fff')(frame, palette, marks)
-          const draws = canvas.calls.filter(c => c.op === 'drawImage')
-          assert.equal(draws.length, columns * rows)
+          assert.equal(record.draws.length, 1)
+          assert.equal(record.draws[0].instances, columns * rows)
           const w = canvas.width / columns, h = canvas.height / rows
-          assert.ok(draws.every(({ sx, sy, sw, sh, dx, dy, dw, dh }, i) =>
-            [sx, sy, sw, sh, dx, dy, dw, dh].every(Number.isInteger) &&
-            sw === dw && sh === dh && dw === w && dh === h &&
-            dx === i % columns * w && dy === Math.floor(i / columns) * h))
+          assert.ok(Number.isInteger(w) && Number.isInteger(h))
+          const atlas = record.atlases.at(-1)
+          assert.equal(record.atlases.length, 1)
+          const layoutColumns = Math.min(tiles.length, Math.floor(gl.maxTextureSize / w))
+          assert.equal(record.uniforms.uColumns, columns)
+          assert.equal(record.uniforms.uRows, rows)
+          assert.equal(record.uniforms.uWidth, canvas.width)
+          assert.equal(record.uniforms.uHeight, canvas.height)
+          assert.equal(record.uniforms.uTileW, w)
+          assert.equal(record.uniforms.uTileH, h)
+          assert.equal(record.uniforms.uAtlasColumns, layoutColumns)
+          assert.equal(atlas.width, layoutColumns * w)
+          assert.equal(atlas.height, Math.ceil(tiles.length / layoutColumns) * h)
+          assert.ok(atlas.width <= gl.maxTextureSize && atlas.height <= gl.maxTextureSize)
           assert.ok(canvas.width <= width * dpr && canvas.height <= height * dpr)
           assert.equal(parseFloat(canvas.style.width) * dpr, canvas.width)
           assert.equal(parseFloat(canvas.style.height) * dpr, canvas.height)
@@ -285,7 +524,8 @@ test('every grid uses uniform integer tiles at the largest acceptable aspect fit
 
 test('shrinking below one pixel per cell keeps a scaled fit and growing restores integer cells', () => {
   const view = { width: 1600, height: 1200 }
-  const canvas = fakeCanvas(view)
+  const { gl } = fakeWebGL2()
+  const canvas = screenCanvas(view, gl)
   const draw = renderer(canvas, 320, 200, '#fff')
   const { frame, palette, marks } = blank()
   for (const [width, height, expectedW, expectedH] of [
@@ -300,7 +540,8 @@ test('shrinking below one pixel per cell keeps a scaled fit and growing restores
 })
 
 test('fractional parent edges leave only whole device pixels for centring', () => {
-  const canvas = fakeCanvas({ left: .25, top: 50.5, width: 1601, height: 1200 })
+  const { gl } = fakeWebGL2()
+  const canvas = screenCanvas({ left: .25, top: 50.5, width: 1601, height: 1200 }, gl)
   const { frame, palette, marks } = blank()
   renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
   assert.deepEqual([canvas.width, canvas.height], [1280, 1000])
@@ -309,16 +550,22 @@ test('fractional parent edges leave only whole device pixels for centring', () =
 })
 
 test('scaled fallback fits fractional bounds with matching CSS and backing dimensions', () => {
-  const canvas = fakeCanvas({ width: 239.8, height: 300 })
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 239.8, height: 300 }, gl)
   const { frame, palette, marks } = blank()
   renderer(canvas, 320, 200, '#fff')(frame, palette, marks)
   assert.deepEqual([canvas.width, canvas.height], [239, 179])
   assert.equal(canvas.style.width, '239px')
   assert.equal(canvas.style.height, '179px')
+  assert.equal(record.uniforms.uTileW, 1)
+  assert.equal(record.uniforms.uTileH, 1)
+  assert.equal(record.uniforms.uWidth, 239)
+  assert.equal(record.uniforms.uHeight, 179)
 })
 
 test('DPR alone updates CSS and backing sizes on the same renderer', () => {
-  const canvas = fakeCanvas({ width: 960, height: 800 })
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 960, height: 800 }, gl)
   const draw = renderer(canvas, 320, 200, '#fff')
   const { frame, palette, marks } = blank()
   try {
@@ -328,6 +575,11 @@ test('DPR alone updates CSS and backing sizes on the same renderer', () => {
       assert.deepEqual([canvas.width, canvas.height], [width, height])
       assert.equal(canvas.style.width, `${width / dpr}px`)
       assert.equal(canvas.style.height, `${height / dpr}px`)
+      assert.deepEqual(record.viewports.at(-1), [0, 0, width, height])
+      assert.equal(record.uniforms.uWidth, width)
+      assert.equal(record.uniforms.uHeight, height)
+      assert.equal(record.uniforms.uTileW, Math.ceil(width / 320))
+      assert.equal(record.uniforms.uTileH, Math.ceil(height / 200))
     }
   } finally {
     globalThis.devicePixelRatio = 1

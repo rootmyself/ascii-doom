@@ -1,52 +1,53 @@
 # ASCII DOOM
 
-원본 Doom C 엔진(doomgeneric)을 WebAssembly로 빌드하고, 320×200 팔레트 화면을 터미널 글자처럼 보이는 ASCII 화면으로 그려 브라우저에서 플레이하는 프로젝트입니다.
+Play Doom in your browser with terminal-style ASCII graphics. This project compiles the original Doom C engine (doomgeneric) to WebAssembly and converts its 320×200 indexed-color frames into ASCII characters.
 
-배포 페이지: <https://rootmyself.github.io/ascii-doom/>
+Live demo: <https://rootmyself.github.io/ascii-doom/>
 
-배포 페이지에는 자유 게임 데이터인 **Freedoom** (`freedoom1.wad`)이 기본 WAD로 포함되어 있습니다. 별도 설치 없이 바로 플레이할 수 있습니다.
+The live demo includes free game data from **Freedoom** (`freedoom1.wad`) as the default WAD. You can play immediately without installing anything.
 
-## 기능
+## Features
 
-- doomgeneric의 게임 로직과 렌더링 결과를 ASCII 문자로 변환해 Canvas에 표시
-- 색상 4가지: 원본 Doom 색을 쓰는 원색(기본), 녹색, 호박색, 흰색
-- 격자 7단계: 80×25, 120×40, 160×50, 240×75(기본), 320×100, 320×150, 320×200
-- 적·아이템 강조, 벽 윤곽선, 색깔 문·열쇠의 R/B/Y 글자 표시
-- 원래 배치의 상태 표시줄·메뉴·메시지도 같은 ASCII 화면에 표시
-- 키보드와 마우스(포인터 잠금으로 시점 회전·발사), 전체 화면
-- WAD 파일 선택(`\`)으로 다른 Doom IWAD 사용 가능
-- 격자와 색상 설정을 브라우저 `localStorage`에 저장
+- Runs doomgeneric's game logic and converts its rendered frames to ASCII on a WebGL2 canvas (requires a browser with WebGL2 support)
+- Four color themes: Original (Doom's original colors, the default), Green, Amber, and White
+- Seven grid sizes: 80×25, 120×40, 160×50, 240×75 (default), 320×100, 320×150, and 320×200
+- Highlights enemies and items, outlines walls, and marks colored doors and keys with R/B/Y
+- Displays the status bar, menus, and messages in their original positions on the same ASCII screen
+- Supports keyboard and mouse controls (pointer lock for turning and firing) and fullscreen mode
+- Lets you load another Doom IWAD with Open WAD (`\`)
+- Saves grid and color settings in the browser's `localStorage`
 
-아직 구현되지 않은 것: **소리(효과음·배경음악)는 없습니다.** 모바일 터치 조작도 지원하지 않습니다.
+Current limitations: **There is no audio (sound effects or music).** Mobile touch controls are also unsupported.
 
-## 알려진 문제
+## Known issues
 
-- 320열의 고밀도 격자(320×150·320×200)에서는 원색·단색 테마 모두 그리기 비용이 커져 35Hz 프레임 예산(약 28.6ms)을 넘길 수 있습니다(1440×900 DPR2 기준 320×200에서 원색 p95 약 54ms, 단색 p95 약 34ms). 이때 프레임이 떨어지며, `[` 키로 격자를 낮추면 됩니다.
+- If WebGL2 is unavailable or the WebGL2 context is lost, a message replaces the game screen. Reload the page to try again.
 
-## 조작
+## Controls
 
-| 동작 | 입력 |
+| Action | Input |
 |---|---|
-| 이동 | `W` `A` `S` `D` 또는 방향키 |
-| 시점 회전 | 게임 화면 클릭으로 마우스 잠금 후 마우스 좌우 이동 |
-| 발사 | 마우스 왼쪽 클릭 / `J` / `Ctrl` |
-| 사용(문·스위치) | `Space` |
-| 메뉴 | `Esc` / `Enter` |
-| WAD 선택 | `\` |
-| 격자 크기 | `[` `]` |
-| 색상 전환 | `` ` `` |
-| 전체 화면 | `PageUp` (다시 누르면 해제) |
+| Move | `W` `A` `S` `D` or arrow keys |
+| Turn | Click the game screen to lock the pointer, then move the mouse left or right |
+| Fire | Left click / `J` / `Ctrl` |
+| Use (doors and switches) | `Space` |
+| Menu | `Esc` / `Enter` |
+| Open WAD | `\` |
+| Grid size | `[` `]` |
+| Cycle colors | `` ` `` |
+| Fullscreen | `PageUp` (press again to exit) |
 
-`Ctrl+W`는 브라우저 탭을 닫을 수 있으니 주의하세요. 전체 화면에서는 브라우저의 `W` 키 예약을 시도하지만, 브라우저·운영체제에 따라 막지 못할 수 있습니다.
+Be careful with `Ctrl+W`. It can close the browser tab. In fullscreen mode, the game tries to reserve the `W` key, but some browsers and operating systems may still let the shortcut close the tab.
 
-## 로컬 실행
+## Running locally
 
-준비물:
+Requirements:
 
-- Node.js 22 이상과 npm
-- Emscripten 7.0.5 (`emcc`가 `PATH`에 있어야 함)
+- A desktop browser with WebGL2 support, such as Chrome
+- Node.js 22 or later and npm
+- Emscripten 7.0.5 (`emcc` must be on your `PATH`)
 
-Emscripten 설치 예시:
+Example Emscripten installation:
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git
@@ -56,7 +57,7 @@ cd emsdk
 source ./emsdk_env.sh
 ```
 
-저장소 루트에서:
+From the repository root:
 
 ```sh
 npm ci
@@ -65,11 +66,11 @@ npm run build:engine
 npm run dev
 ```
 
-- `npm run fetch-wad`: 셰어웨어 DOOM1.WAD 1.9를 `wad/doom1.wad`로 내려받고 크기·MD5·SHA-256을 검증합니다. WAD는 저장소에 커밋하지 않습니다.
-- `npm run build:engine`: doomgeneric WASM 엔진을 빌드해 `build/engine/doom.mjs`, `build/engine/doom.wasm`을 만듭니다. 빌드 결과도 커밋하지 않습니다.
-- `npm run dev`: Vite 개발 서버를 띄웁니다. 로컬 개발에서는 기존처럼 `wad/doom1.wad`가 기본 WAD이고, 화면의 WAD 선택(`\`)으로 다른 WAD를 열 수 있습니다.
+- `npm run fetch-wad` downloads shareware DOOM1.WAD 1.9 to `wad/doom1.wad` and verifies its size, MD5, and SHA-256. The WAD is excluded from version control.
+- `npm run build:engine` builds the doomgeneric WASM engine and produces `build/engine/doom.mjs` and `build/engine/doom.wasm`. These files are also excluded from version control.
+- `npm run dev` starts the Vite development server. Local development still uses `wad/doom1.wad` by default. Use Open WAD (`\`) to load another WAD.
 
-검증 명령:
+Verification commands:
 
 ```sh
 npm test
@@ -77,32 +78,32 @@ npm run typecheck
 npm run build
 ```
 
-`npm test`는 빌드된 엔진(`build/engine/`)과 내려받은 WAD(`wad/doom1.wad`)가 있어야 실행됩니다.
+`npm test` requires the built engine (`build/engine/`) and the downloaded WAD (`wad/doom1.wad`).
 
-## 배포
+## Deployment
 
-GitHub Pages 배포는 `.github/workflows/pages.yml`이 담당합니다. `main` 브랜치에 push하거나 `workflow_dispatch`로 수동 실행하면 동작합니다.
+The GitHub Pages workflow in `.github/workflows/pages.yml` runs on pushes to `main` or manually via `workflow_dispatch`.
 
-워크플로 순서:
+Workflow steps:
 
-1. Emscripten 7.0.5를 `emscripten-core/setup-emsdk`로 설치하고 `npm ci`, `npm run build:engine` 실행
-2. 공식 Freedoom 0.13.0 릴리스 zip을 내려받아 SHA-256(`3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59`) 검증
-3. `VITE_DEFAULT_WAD=freedoom1.wad`와 `--base=/ascii-doom/`로 Vite 프로덕션 빌드
-4. `freedoom1.wad`와 Freedoom 라이선스 파일 `COPYING.txt`를 `dist/wad/`에 넣어 배포 산출물에 포함
-5. `actions/upload-pages-artifact`와 `actions/deploy-pages`로 GitHub Pages에 배포
+1. Install Emscripten 7.0.5 with `emscripten-core/setup-emsdk`, then run `npm ci` and `npm run build:engine`.
+2. Download the official Freedoom 0.13.0 release ZIP and verify its SHA-256 (`3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59`).
+3. Build for production with Vite using `VITE_DEFAULT_WAD=freedoom1.wad` and `--base=/ascii-doom/`.
+4. Include `freedoom1.wad` and the Freedoom license file `COPYING.txt` in the deployment artifact under `dist/wad/`.
+5. Deploy to GitHub Pages with `actions/upload-pages-artifact` and `actions/deploy-pages`.
 
-저장소 Settings → Pages에서 배포 소스를 **GitHub Actions**로 설정해야 합니다. 배포 산출물에는 셰어웨어 WAD를 포함하지 않습니다.
+In the repository's Settings → Pages, set the deployment source to **GitHub Actions**. The deployment artifact excludes the shareware WAD.
 
-## WAD 파일
+## WAD files
 
-- 배포 페이지: `/ascii-doom/wad/freedoom1.wad` (Freedoom Phase 1)를 기본으로 불러옵니다.
-- 로컬 개발: `wad/doom1.wad`(셰어웨어 DOOM1.WAD)를 기본으로 불러옵니다.
-- WAD 선택 버튼이나 `\` 키로 파일을 고르면 엔진 메모리 파일시스템에 올려 실행합니다. 알려진 Doom 계열 파일 이름은 그 이름으로, 그 밖의 이름은 `/game.wad`로 전달해 엔진이 내용으로 판별합니다.
-- Freedoom 0.13.0 E1M1~E1M9는 vanilla Doom 한계를 지키도록 만들어져 doomgeneric 빌드에서도 동작하는 것을 확인했습니다.
+- The live demo loads `/ascii-doom/wad/freedoom1.wad` (Freedoom Phase 1) by default.
+- Local development loads `wad/doom1.wad` (shareware DOOM1.WAD) by default.
+- Select a file with Open WAD or `\` to run it from the engine's in-memory file system. Recognized Doom-family WADs use their canonical lowercase filenames (for example, `DOOM2.WAD` becomes `/doom2.wad`). Other WADs use `/game.wad` so the engine can identify them by content.
+- Freedoom 0.13.0 maps E1M1–E1M9 were designed to stay within vanilla Doom limits and have been verified to work with this doomgeneric build.
 
-## 크레딧과 라이선스
+## Credits and licenses
 
-- **doomgeneric**: <https://github.com/ozkl/doomgeneric> (커밋 `e257a09527062bfb986b6e5e0780839b6cbd5b71`), GPL-2.0. 원본 소스는 `vendor/doomgeneric/`에 있으며, 웹 플랫폼 연결·표시 버퍼·화면 와이프 등을 위한 수정 부분은 소스에 `ascii-doom:` 주석으로 표시되어 있습니다. 전체 라이선스 전문은 `vendor/doomgeneric/LICENSE`와 루트의 `LICENSE`에 있습니다.
-- **Freedoom**: <https://freedoom.github.io/>, Freedoom 0.13.0, BSD-3-Clause (Copyright © 2001-2024 Contributors to the Freedoom project). 배포 산출물에는 `freedoom1.wad`와 라이선스 원문 `COPYING.txt`가 함께 포함됩니다.
-- **셰어웨어 DOOM1.WAD**: 저장소와 배포 산출물에 포함하지 않습니다. `npm run fetch-wad`는 로컬 개발용으로만 Debian 비자유 미러에서 내려받으며, WAD 자체의 배포 조건이 적용됩니다. 재배포하지 마세요.
-- 이 저장소의 자체 코드는 GPL-2.0(`LICENSE`)으로 배포됩니다.
+- **doomgeneric**: <https://github.com/ozkl/doomgeneric> (commit `e257a09527062bfb986b6e5e0780839b6cbd5b71`), GPL-2.0. The upstream source is in `vendor/doomgeneric/`. Comments marked `ascii-doom:` identify changes for web integration, display buffers, screen wipes, and other adaptations. The full license is in `vendor/doomgeneric/LICENSE` and the root `LICENSE`.
+- **Freedoom**: <https://freedoom.github.io/>, Freedoom 0.13.0, BSD-3-Clause (Copyright © 2001-2024 Contributors to the Freedoom project). The deployment artifact includes both `freedoom1.wad` and the full license text in `COPYING.txt`.
+- **Shareware DOOM1.WAD**: Excluded from the repository and deployment artifact. For local development only, `npm run fetch-wad` downloads it from a Debian non-free mirror. The WAD's own distribution terms apply. Do not redistribute it.
+- This project's own code is distributed under GPL-2.0 (`LICENSE`).

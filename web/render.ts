@@ -3,128 +3,72 @@ import { colourSampler, composer, quantise, ramp, tiles } from './ascii.ts'
 const letterColours: Record<string, string> = { R: '#ff0000', B: '#0000ff', Y: '#ffff00' }
 const letterInks: Record<string, string> = { R: '#000', B: '#fff', Y: '#000' }
 const letterStart = tiles.findIndex(({ style }) => style === 'letter')
-const glyphTiles = tiles.slice(0, letterStart)
-const letterTiles = tiles.slice(letterStart)
 const isLetterTile = new Uint8Array(tiles.length)
 for (let i = letterStart; i < tiles.length; i++) isLetterTile[i] = 1
-// Matches :root background in style.css. Opaque strips replace old cells with
-// one drawImage instead of a separate clearRect, while looking identical over
-// the transparent canvas.
+// Matches :root background in style.css. Opaque glyph pixels replace the
+// cleared canvas background, while empty cells stay transparent over it.
 const pageBackground = '#050705'
 const quantised = Uint8Array.from({ length: 256 }, (_, i) => quantise(i))
 
-// Colour strips hold 33 glyph tiles each. At 1440px DPR2 the measured peak
-// working set is about 165 strips (4.1 MB) at 240×75 and 118 strips (1.7 MB) at
-// 320×100; turning through 160 frames touches 266/167 strips (6.6/2.5 MB).
-// 16 MiB holds 672 strips at 240×75 DPR2 and 1149 at 320×100, over 2× the
-// whole-turn working set, so a frame does not thrash while memory stays bounded.
-export const stripBudget = 16 * 1024 * 1024
+type AtlasLayout = {
+  columns: number, rows: number, width: number, height: number,
+}
 
-function paintStrip(list: typeof tiles, width: number, height: number, hue: string, original: boolean, background?: string) {
-  const strip = document.createElement('canvas')
-  strip.width = width * list.length
-  strip.height = height
-  const pen = strip.getContext('2d')!
-  if (background) {
-    pen.fillStyle = background
-    pen.fillRect(0, 0, strip.width, strip.height)
+// Tiles wrap into rows so both atlas dimensions stay within MAX_TEXTURE_SIZE.
+function atlasLayout(tileW: number, tileH: number, maxSize: number): AtlasLayout {
+  if (!(maxSize > 0) || tileW > maxSize || tileH > maxSize)
+    throw new Error('WebGL2 atlas tile exceeds the maximum texture size.')
+  const columns = Math.min(tiles.length, Math.floor(maxSize / tileW))
+  const rows = Math.ceil(tiles.length / columns)
+  if (!columns || rows * tileH > maxSize)
+    throw new Error('WebGL2 atlas exceeds the maximum texture size.')
+  return { columns, rows, width: columns * tileW, height: rows * tileH }
+}
+
+function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
+  const atlas = document.createElement('canvas')
+  atlas.width = layout.width
+  atlas.height = layout.height
+  const pen = atlas.getContext('2d')!
+  if (!original) {
+    pen.fillStyle = pageBackground
+    pen.fillRect(0, 0, atlas.width, atlas.height)
   }
   pen.fillStyle = hue
   pen.textAlign = 'center'
   pen.textBaseline = 'middle'
-  const size = Math.min(height, width * 1.65)
+  const size = Math.min(tileH, tileW * 1.65)
   const face = (scale: number, weight: string) => `${weight} ${size * scale}px Menlo, Consolas, monospace`
-  list.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, i) => {
+  tiles.forEach(({ glyph, style, level = 0, scale = 1, x = 0, y = 0 }, slot) => {
+    const col = slot % layout.columns, row = (slot - col) / layout.columns
+    const left = col * tileW, top = row * tileH
     const bright = level / (ramp.length - 1)
     pen.save()
     pen.beginPath()
-    pen.rect(width * i, 0, width, height)
+    pen.rect(left, top, tileW, tileH)
     pen.clip()
     pen.font = face(scale, style === 'scene' ? 'normal' : 'bold')
     if (style === 'scene') pen.globalAlpha = .38 + .62 * bright
     if (style === 'thing') {
       // A tinted ground sets things apart from the scene without hiding their shading.
       pen.globalAlpha = .12 + .4 * bright * bright
-      pen.fillRect(width * i, 0, width, height)
+      pen.fillRect(left, top, tileW, tileH)
       pen.globalAlpha = 1
     }
     if (style === 'letter') {
       if (original) {
         pen.fillStyle = letterColours[glyph]
-        pen.fillRect(width * i, 0, width, height)
+        pen.fillRect(left, top, tileW, tileH)
         pen.fillStyle = letterInks[glyph]
       } else {
-        pen.fillRect(width * i, 0, width, height)
+        pen.fillRect(left, top, tileW, tileH)
         pen.fillStyle = '#000'
       }
     }
-    pen.fillText(glyph, width * (i - x + scale / 2), height * (scale / 2 - y), width * scale)
+    pen.fillText(glyph, left + tileW * (scale / 2 - x), top + tileH * (scale / 2 - y), tileW * scale)
     pen.restore()
   })
-  return strip
-}
-
-// A colour strip is the shared white glyph mask tinted in one fillRect, which
-// is much cheaper than painting 33 glyphs with fillText for every new colour.
-function tintStrip(mask: HTMLCanvasElement, width: number, height: number, colour: string) {
-  const strip = document.createElement('canvas')
-  strip.width = width * glyphTiles.length
-  strip.height = height
-  const pen = strip.getContext('2d')!
-  pen.drawImage(mask, 0, 0)
-  pen.globalCompositeOperation = 'source-in'
-  pen.fillStyle = colour
-  pen.fillRect(0, 0, strip.width, strip.height)
-  pen.globalCompositeOperation = 'destination-over'
-  pen.fillStyle = pageBackground
-  pen.fillRect(0, 0, strip.width, strip.height)
-  return strip
-}
-
-// Iteration order is recency order: a hit moves to the back, eviction takes the front.
-export class StripCache<T> {
-  private entries = new Map<number, T>()
-  private total = 0
-  readonly budget: number
-  private size: (value: T) => number
-  constructor(budget: number, size: (value: T) => number) {
-    this.budget = budget
-    this.size = size
-  }
-  get count() { return this.entries.size }
-  get used() { return this.total }
-  get(key: number) {
-    const value = this.entries.get(key)
-    if (value === undefined) return undefined
-    this.entries.delete(key)
-    this.entries.set(key, value)
-    return value
-  }
-  set(key: number, value: T) {
-    const bytes = this.size(value)
-    if (bytes > this.budget) {
-      this.clear()
-      return false
-    }
-    const previous = this.entries.get(key)
-    if (previous !== undefined) {
-      this.entries.delete(key)
-      this.total -= this.size(previous)
-    }
-    while (this.entries.size && this.total + bytes > this.budget) {
-      const oldest = this.entries.keys().next().value as number
-      const evicted = this.entries.get(oldest)!
-      this.entries.delete(oldest)
-      this.total -= this.size(evicted)
-    }
-    this.entries.set(key, value)
-    this.total += bytes
-    return true
-  }
-  clear() {
-    this.entries.clear()
-    this.total = 0
-  }
+  return atlas
 }
 
 function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
@@ -164,110 +108,297 @@ function alignedAxis(origin: number, length: number, dpr: number) {
   }
 }
 
-export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false, budget = stripBudget) {
-  const ctx = canvas.getContext('2d')!
-  const clearRect = ctx.clearRect.bind(ctx)
-  const drawImage = ctx.drawImage.bind(ctx)
-  const compose = composer(columns, rows)
-  const sampleColour = original ? colourSampler(columns, rows) : undefined
-  const shown = new Uint8Array(columns * rows)
-  const shownColour = new Uint32Array(columns * rows)
-  const xs = new Int32Array(columns + 1)
-  const ys = new Int32Array(rows + 1)
-  const sourceX = new Int32Array(tiles.length)
-  const strips = new StripCache<HTMLCanvasElement>(budget, strip => strip.width * strip.height * 4)
-  let strip: HTMLCanvasElement | undefined
-  let letterStrip: HTMLCanvasElement | undefined
-  let maskStrip: HTMLCanvasElement | undefined
-  let w = 1, h = 1
-  let previousBox: DOMRect | undefined
-  let previousDpr = 0
+const vertexShader = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in uvec2 cell;
+uniform int uColumns;
+uniform int uRows;
+uniform int uWidth;
+uniform int uHeight;
+flat out uint vTile;
+flat out uint vColour;
+out vec2 vLocal;
+void main() {
+  int id = gl_InstanceID;
+  int col = id % uColumns;
+  int row = id / uColumns;
+  // Round cell edges to whole pixels so neighbouring quads meet exactly.
+  float x0 = floor(float(col * uWidth) / float(uColumns) + .5);
+  float x1 = floor(float((col + 1) * uWidth) / float(uColumns) + .5);
+  float y0 = floor(float(row * uHeight) / float(uRows) + .5);
+  float y1 = floor(float((row + 1) * uHeight) / float(uRows) + .5);
+  vLocal = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  float px = mix(x0, x1, vLocal.x);
+  float py = mix(y0, y1, vLocal.y);
+  gl_Position = vec4(px / float(uWidth) * 2. - 1., 1. - py / float(uHeight) * 2., 0., 1.);
+  vTile = cell.x;
+  vColour = cell.y;
+}`
 
-  function stripFor(colour: number) {
-    const cached = strips.get(colour)
-    if (cached) return cached
-    const r = colour >> 16 & 255, g = colour >> 8 & 255, b = colour & 255
-    const created = tintStrip(maskStrip!, w, h, `rgb(${r},${g},${b})`)
-    // Evicted strips stay on screen; they are rebuilt only if a cell changes again.
-    strips.set(colour, created)
-    return created
+const fragmentShader = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D uAtlas;
+uniform int uTileW;
+uniform int uTileH;
+uniform int uAtlasColumns;
+uniform int uLetterStart;
+uniform int uOriginal;
+uniform vec3 uPage;
+flat in uint vTile;
+flat in uint vColour;
+in vec2 vLocal;
+out vec4 outColor;
+void main() {
+  if (vTile == 0u) {
+    outColor = vec4(0.);
+    return;
+  }
+  int slot = int(vTile);
+  ivec2 local = ivec2(
+    clamp(int(vLocal.x * float(uTileW)), 0, uTileW - 1),
+    clamp(int(vLocal.y * float(uTileH)), 0, uTileH - 1));
+  ivec2 slotAt = ivec2(slot % uAtlasColumns, slot / uAtlasColumns);
+  vec4 tex = texelFetch(uAtlas, slotAt * ivec2(uTileW, uTileH) + local, 0);
+  if (uOriginal == 1) {
+    if (int(vTile) >= uLetterStart) {
+      outColor = vec4(tex.rgb, 1.);
+      return;
+    }
+    vec3 colour = vec3(float((vColour >> 16u) & 255u), float((vColour >> 8u) & 255u), float(vColour & 255u)) / 255.;
+    outColor = vec4(mix(uPage, colour, tex.a), 1.);
+    return;
+  }
+  outColor = vec4(tex.rgb, 1.);
+}`
+
+function compile(gl: WebGL2RenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type)
+  if (!shader) throw new Error('Could not create a WebGL2 shader.')
+  gl.shaderSource(shader, source)
+  gl.compileShader(shader)
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader) ?? ''
+    gl.deleteShader(shader)
+    throw new Error('WebGL2 shader compilation failed · ' + log)
+  }
+  return shader
+}
+
+function checkGpu(gl: WebGL2RenderingContext, label: string) {
+  const error = gl.getError()
+  if (error) throw new Error(`${label} · 0x${error.toString(16)}`)
+}
+
+type GpuResources = {
+  gl: WebGL2RenderingContext
+  program: WebGLProgram
+  buffer: WebGLBuffer
+  vao: WebGLVertexArrayObject
+  texture: WebGLTexture
+}
+
+const liveResources = new WeakMap<HTMLCanvasElement, GpuResources>()
+
+// configure() creates a new renderer on the same canvas whenever the grid or
+// theme changes. Release the previous GPU objects so repeated switches keep
+// one live set instead of accumulating programs, buffers, VAOs and textures.
+// Deleting a current program is deferred, so detach every binding before release.
+function unbind(gl: WebGL2RenderingContext) {
+  gl.useProgram(null)
+  gl.bindVertexArray(null)
+  gl.bindBuffer(gl.ARRAY_BUFFER, null)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.bindTexture(gl.TEXTURE_2D, null)
+}
+
+function release(resources: GpuResources) {
+  const gl = resources.gl
+  unbind(gl)
+  gl.deleteProgram(resources.program)
+  gl.deleteBuffer(resources.buffer)
+  gl.deleteVertexArray(resources.vao)
+  gl.deleteTexture(resources.texture)
+}
+
+// Terminal failures disable configure(), so drop the live renderer's GPU
+// objects here while the context is still usable.
+export function dispose(canvas: HTMLCanvasElement) {
+  const resources = liveResources.get(canvas)
+  if (!resources) return
+  liveResources.delete(canvas)
+  if (!resources.gl.isContextLost()) release(resources)
+}
+
+export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false) {
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true })
+  if (!gl) throw new Error('WebGL2 is unavailable. Use a browser that supports WebGL2.')
+  const previous = liveResources.get(canvas)
+  if (previous) {
+    release(previous)
+    liveResources.delete(canvas)
   }
 
-  return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
-    const box = canvas.parentElement!.getBoundingClientRect()
-    const dpr = devicePixelRatio
-    if (!previousBox || dpr !== previousDpr || box.width !== previousBox.width ||
-        box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
-      const x = alignedAxis(box.left, box.width, dpr)
-      const y = alignedAxis(box.top, box.height, dpr)
-      const { width, height } = pictureSize(x.available, y.available, columns, rows)
-      canvas.style.width = `${width / dpr}px`
-      canvas.style.height = `${height / dpr}px`
-      canvas.style.left = `${x.offset(width)}px`
-      canvas.style.top = `${y.offset(height)}px`
-      w = Math.ceil(width / columns)
-      h = Math.ceil(height / rows)
-      if (!width || !height) {
-        previousBox = undefined
-        return
-      }
-      if (!previousBox || width !== canvas.width || height !== canvas.height) {
-        canvas.width = width
-        canvas.height = height
-        if (original) {
-          strips.clear()
-          maskStrip = paintStrip(glyphTiles, w, h, '#fff', false)
-          letterStrip = paintStrip(letterTiles, w, h, '#000', true)
-        } else {
-          strip = paintStrip(tiles, w, h, hue, false, pageBackground)
-        }
-        for (let i = 0; i < letterStart; i++) sourceX[i] = i * w
-        for (let i = letterStart; i < tiles.length; i++) sourceX[i] = (original ? i - letterStart : i) * w
-        ctx.imageSmoothingEnabled = false
-        clearRect(0, 0, width, height)
-        shown.fill(0)
-        shownColour.fill(0)
-        for (let col = 0; col <= columns; col++) xs[col] = Math.round(col * width / columns)
-        for (let row = 0; row <= rows; row++) ys[row] = Math.round(row * height / rows)
-      }
-      previousBox = box
-      previousDpr = dpr
+  let program: WebGLProgram | undefined
+  let buffer: WebGLBuffer | undefined
+  let vao: WebGLVertexArrayObject | undefined
+  let texture: WebGLTexture | undefined
+  try {
+    const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE))
+    if (!Number.isFinite(maxTextureSize) || maxTextureSize < 1)
+      throw new Error('Could not determine the maximum WebGL2 texture size.')
+    program = gl.createProgram() ?? undefined
+    if (!program) throw new Error('Could not create a WebGL2 program.')
+    const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader)
+    let fragment: WebGLShader
+    try {
+      fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentShader)
+    } catch (error) {
+      gl.deleteShader(vertex)
+      throw error
     }
-    const cells = compose(frame, palette, marks)
-    const rgb = original ? sampleColour!(frame, palette) : undefined
-    let lastColour = -1
-    let lastStrip: HTMLCanvasElement | undefined
-    for (let row = 0; row < rows; row++) {
-      const y = ys[row], bottom = ys[row + 1]
-      for (let col = 0; col < columns; col++) {
-        const i = row * columns + col
+    gl.attachShader(program, vertex)
+    gl.attachShader(program, fragment)
+    gl.linkProgram(program)
+    gl.deleteShader(vertex)
+    gl.deleteShader(fragment)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+      throw new Error('WebGL2 program linking failed · ' + (gl.getProgramInfoLog(program) ?? ''))
+
+    const uniforms = {
+      columns: gl.getUniformLocation(program, 'uColumns'),
+      rows: gl.getUniformLocation(program, 'uRows'),
+      width: gl.getUniformLocation(program, 'uWidth'),
+      height: gl.getUniformLocation(program, 'uHeight'),
+      tileW: gl.getUniformLocation(program, 'uTileW'),
+      tileH: gl.getUniformLocation(program, 'uTileH'),
+      atlasColumns: gl.getUniformLocation(program, 'uAtlasColumns'),
+      letterStart: gl.getUniformLocation(program, 'uLetterStart'),
+      original: gl.getUniformLocation(program, 'uOriginal'),
+      page: gl.getUniformLocation(program, 'uPage'),
+      atlas: gl.getUniformLocation(program, 'uAtlas'),
+    }
+    gl.useProgram(program)
+    gl.uniform1i(uniforms.columns, columns)
+    gl.uniform1i(uniforms.rows, rows)
+    gl.uniform1i(uniforms.letterStart, letterStart)
+    gl.uniform1i(uniforms.original, original ? 1 : 0)
+    gl.uniform1i(uniforms.atlas, 0)
+    const page = [parseInt(pageBackground.slice(1, 3), 16), parseInt(pageBackground.slice(3, 5), 16),
+      parseInt(pageBackground.slice(5, 7), 16)].map(channel => channel / 255)
+    gl.uniform3f(uniforms.page, page[0], page[1], page[2])
+    gl.disable(gl.DITHER)
+
+    const cellData = new Uint32Array(columns * rows * 2)
+    const previousData = new Uint32Array(columns * rows * 2)
+    buffer = gl.createBuffer() ?? undefined
+    if (!buffer) throw new Error('Could not create a WebGL2 buffer.')
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, cellData.byteLength, gl.DYNAMIC_DRAW)
+    vao = gl.createVertexArray() ?? undefined
+    if (!vao) throw new Error('Could not create a WebGL2 vertex array.')
+    gl.bindVertexArray(vao)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 8, 0)
+    gl.vertexAttribDivisor(0, 1)
+
+    texture = gl.createTexture() ?? undefined
+    if (!texture) throw new Error('Could not create a WebGL2 texture.')
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    checkGpu(gl, 'WebGL2 GPU initialization failed')
+
+    const compose = composer(columns, rows)
+    const sampleColour = original ? colourSampler(columns, rows) : undefined
+    let w = 1, h = 1
+    let previousBox: DOMRect | undefined
+    let previousDpr = 0
+    // A backing resize clears the canvas and changes tile dimensions, so the
+    // next frame must re-upload every cell even if its tile data is unchanged.
+    let forceUpload = true
+
+    const gpu: GpuResources = { gl, program: program!, buffer: buffer!, vao: vao!, texture: texture! }
+    liveResources.set(canvas, gpu)
+
+    return (frame: Uint8Array, palette: Uint8Array, marks: Uint8Array) => {
+      if (gl.isContextLost()) return
+      const box = canvas.parentElement!.getBoundingClientRect()
+      const dpr = devicePixelRatio
+      if (!previousBox || dpr !== previousDpr || box.width !== previousBox.width ||
+          box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
+        const x = alignedAxis(box.left, box.width, dpr)
+        const y = alignedAxis(box.top, box.height, dpr)
+        const { width, height } = pictureSize(x.available, y.available, columns, rows)
+        canvas.style.width = `${width / dpr}px`
+        canvas.style.height = `${height / dpr}px`
+        canvas.style.left = `${x.offset(width)}px`
+        canvas.style.top = `${y.offset(height)}px`
+        w = Math.ceil(width / columns)
+        h = Math.ceil(height / rows)
+        if (!width || !height) {
+          previousBox = undefined
+          return
+        }
+        if (!previousBox || width !== canvas.width || height !== canvas.height) {
+          canvas.width = width
+          canvas.height = height
+          gl.viewport(0, 0, width, height)
+          gl.useProgram(gpu.program)
+          const layout = atlasLayout(w, h, maxTextureSize)
+          const atlas = paintAtlas(w, h, original ? '#fff' : hue, original, layout)
+          gl.activeTexture(gl.TEXTURE0)
+          gl.bindTexture(gl.TEXTURE_2D, gpu.texture)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
+          gl.uniform1i(uniforms.width, width)
+          gl.uniform1i(uniforms.height, height)
+          gl.uniform1i(uniforms.tileW, w)
+          gl.uniform1i(uniforms.tileH, h)
+          gl.uniform1i(uniforms.atlasColumns, layout.columns)
+          checkGpu(gl, 'WebGL2 atlas upload failed')
+          forceUpload = true
+        }
+        previousBox = box
+        previousDpr = dpr
+      }
+
+      const cells = compose(frame, palette, marks)
+      const rgb = sampleColour ? sampleColour(frame, palette) : undefined
+      let changed = forceUpload
+      for (let i = 0; i < columns * rows; i++) {
         const tile = cells[i]
-        const letter = original && tile !== 0 && isLetterTile[tile] === 1
         let colour = 0
-        if (rgb && tile && !letter) {
+        if (rgb && tile && isLetterTile[tile] !== 1) {
           const at = i * 3
-          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at+1]] << 8) | quantised[rgb[at+2]]
+          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at + 1]] << 8) | quantised[rgb[at + 2]]
         }
-        if (tile === shown[i] && (!rgb || colour === shownColour[i])) continue
-        const x = xs[col], right = xs[col + 1]
-        if (!tile) {
-          if (shown[i]) clearRect(x, y, right - x, bottom - y)
-          shown[i] = 0
-          shownColour[i] = 0
-          continue
-        }
-        shown[i] = tile
-        shownColour[i] = colour
-        let source: HTMLCanvasElement
-        if (!original) source = strip!
-        else if (letter) source = letterStrip!
-        else if (colour === lastColour && lastStrip) source = lastStrip
-        else {
-          source = lastStrip = stripFor(colour)
-          lastColour = colour
-        }
-        drawImage(source, sourceX[tile], 0, w, h, x, y, right - x, bottom - y)
+        const at = i * 2
+        cellData[at] = tile
+        cellData[at + 1] = colour
+        if (cellData[at] !== previousData[at] || cellData[at + 1] !== previousData[at + 1]) changed = true
       }
+      if (changed) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, gpu.buffer)
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, cellData)
+        previousData.set(cellData)
+        forceUpload = false
+      }
+      gl.useProgram(gpu.program)
+      gl.bindVertexArray(gpu.vao)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, gpu.texture)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, columns * rows)
     }
+  } catch (error) {
+    unbind(gl)
+    if (program) gl.deleteProgram(program)
+    if (buffer) gl.deleteBuffer(buffer)
+    if (vao) gl.deleteVertexArray(vao)
+    if (texture) gl.deleteTexture(texture)
+    throw error
   }
 }
