@@ -64,8 +64,11 @@ export function touch(input: Input, shortcut: (code: string) => void) {
   const stick = pad.querySelector<HTMLElement>('[data-action="stick"] i')!
   const turnStick = pad.querySelector<HTMLElement>('[data-action="turnStick"] i')!
   const weapons = pad.querySelector<HTMLElement>('#weapons')!
+  const settings = pad.querySelector<HTMLElement>('#settings')!
+  const answers = pad.querySelector<HTMLElement>('#answers')!
   const run = pad.querySelector('button[data-action="run"]')!
   const weapon = pad.querySelector('button[data-action="weapon"]')!
+  const gear = pad.querySelector('button[data-action="settings"]')!
   const full = pad.querySelector<HTMLButtonElement>('button[data-action="PageUp"]')!
   full.hidden = !document.fullscreenEnabled || !root.requestFullscreen
   const pointers = gestures(input, (action, x, y) => {
@@ -85,13 +88,19 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (on) input.down('ShiftLeft', false, 'run')
     else input.up('ShiftLeft', 'run')
   }
+  // 무기와 설정 패널은 동시에 열리지 않는다.
+  function show(panel?: HTMLElement) {
+    for (const [element, button] of [[weapons, weapon], [settings, gear]] as const) {
+      element.hidden = element !== panel
+      button.setAttribute('aria-expanded', String(element === panel))
+    }
+  }
   function release() {
     pointers.release()
     runTouches.clear()
     screenTouches.clear()
     setRun(false)
-    weapons.hidden = true
-    weapon.setAttribute('aria-expanded', 'false')
+    show()
   }
   function enable() { root.classList.add('touch') }
   if (matchMedia('(pointer: coarse)').matches) enable()
@@ -103,11 +112,9 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (action === 'run') setRun(!running)
     else if (action === 'weapon') {
       if (!weapons.hidden) release()
-      else {
-        weapons.hidden = false
-        weapon.setAttribute('aria-expanded', 'true')
-      }
-    } else if (action.startsWith('Digit')) {
+      else show(weapons)
+    } else if (action === 'settings') show(settings.hidden ? settings : undefined)
+    else if (action.startsWith('Digit')) {
       release()
       input.down(action, menu, 'weapon')
       input.up(action, 'weapon')
@@ -121,6 +128,12 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (!root.classList.contains('touch')) return
     const target = e.target as HTMLElement
     const control = target.closest<HTMLElement>('[data-action]')
+    if (!settings.hidden && e.pointerType === 'touch' && target.closest('main') && !target.closest('button')) {
+      // 설정을 닫는 터치는 회전이나 전체 화면으로 이어지지 않는다.
+      e.preventDefault()
+      show()
+      return
+    }
     const screen = target.closest('main') && !target.closest('section')
     if (!control && (!screen || e.pointerType !== 'touch')) return
     e.preventDefault()
@@ -166,6 +179,7 @@ export function touch(input: Input, shortcut: (code: string) => void) {
       release()
       playing = active
       menu = inMenu
+      answers.hidden = !inMenu
       root.classList.toggle('playing', active)
     },
   }

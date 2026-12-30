@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { controls } from '../web/input.ts'
 import { gestures } from '../web/touch.ts'
 
@@ -44,7 +45,8 @@ async function setupTouch(t) {
   const { touch } = await import('../web/touch.ts')
   const { input, keys, mouse } = setup()
   const events = {}, classes = new Set(), elements = {}, shortcuts = []
-  const listen = (type, handler) => { events[type] = handler }
+  const viewport = { content: 'width=device-width' }, options = {}
+  const listen = (type, handler, option) => { events[type] = handler; options[type] = option }
   const root = {
     classList: {
       add: name => classes.add(name), contains: name => classes.has(name),
@@ -56,7 +58,7 @@ async function setupTouch(t) {
     parentElement: { clientWidth: 130, clientHeight: 130 }, offsetWidth: 52,
     style: {}, setAttribute(name, value) { this[name] = value },
   } }
-  globalThis.document = { documentElement: root, fullscreenEnabled: true, querySelector: () => pad }
+  globalThis.document = { documentElement: root, fullscreenEnabled: true, querySelector: name => name.startsWith('meta') ? viewport : pad }
   globalThis.window = { addEventListener: listen }
   globalThis.matchMedia = () => ({ matches: false, addEventListener: listen })
   globalThis.innerWidth = 390
@@ -72,7 +74,7 @@ async function setupTouch(t) {
     events.pointerdown({ pointerId, target, pointerType: 'touch', clientX, clientY: 30, preventDefault() {} })
   }
   ui.sync(true, false)
-  return { ui, down, events, elements, keys, mouse, shortcuts, input, pad, root, touch }
+  return { ui, down, events, elements, keys, mouse, shortcuts, input, pad, root, touch, viewport, options, classes }
 }
 
 test('cancelled Run presses never change Shift ownership', async t => {
@@ -237,4 +239,82 @@ test('small sticks bound visual travel without changing the input threshold', as
     assert.ok(travel > 10 && travel <= 19)
     events.pointerup({ pointerId: 1 })
   }
+})
+
+const settingsButton = 'button[data-action="settings"]'
+
+test('settings panel toggles, survives display buttons and never shares the screen with weapons', async t => {
+  const { ui, down, events, elements, keys, mouse, shortcuts, pad } = await setupTouch(t)
+  const panel = elements['#settings'], weapons = elements['#weapons']
+  const open = expected => {
+    assert.equal(panel.hidden, !expected)
+    assert.equal(elements[settingsButton]['aria-expanded'], String(expected))
+  }
+  const click = (action, detail) => pad.onclick({ detail, target: { closest: () => ({ dataset: { action } }) } })
+  open(false)
+  down(1, 'settings')
+  click('settings', 1)
+  open(true)
+  for (const action of ['Backquote', 'BracketLeft', 'BracketRight']) down(2, action)
+  click('PageUp', 1)
+  open(true)
+  assert.deepEqual(shortcuts, ['Backquote', 'BracketLeft', 'BracketRight', 'PageUp'])
+  down(3, 'stick')
+  events.pointermove({ pointerId: 3, clientX: 300, clientY: 0 })
+  down(4, 'fire')
+  open(true)
+  assert.deepEqual(keys, [[true,173]])
+  assert.deepEqual(mouse, [[1,0,0]])
+  down(5, 'weapon')
+  open(false)
+  assert.equal(weapons.hidden, false)
+  click('settings', 0)
+  open(true)
+  assert.equal(weapons.hidden, true)
+  assert.equal(elements['button[data-action="weapon"]']['aria-expanded'], 'false')
+  assert.deepEqual(keys, [[true,173]], 'opening settings keeps the stick held')
+  click('settings', 0)
+  open(false)
+  for (const close of [ui.release, events.orientationchange, () => click('Backslash', 1), () => ui.sync(true, true)]) {
+    down(6, 'settings')
+    open(true)
+    close()
+    open(false)
+  }
+})
+
+test('the screen touch that closes settings does not turn or enter fullscreen', async t => {
+  const { down, events, elements, mouse, shortcuts } = await setupTouch(t)
+  const drag = () => {
+    down(1, undefined, 400)
+    events.pointermove({ pointerId: 1, clientX: 430, clientY: 30 })
+    events.pointerup({ pointerId: 1 })
+  }
+  down(2, 'settings')
+  assert.equal(elements['#settings'].hidden, false)
+  drag()
+  assert.equal(elements['#settings'].hidden, true)
+  assert.deepEqual([mouse, shortcuts], [[], []])
+  drag()
+  assert.deepEqual([mouse, shortcuts], [[[0,30,0]], ['PageUp']])
+})
+
+test('Y, N and Enter show only while the engine menu is open', async t => {
+  const { ui, elements } = await setupTouch(t)
+  const answers = elements['#answers']
+  for (const [active, menu] of [[true,true],[true,false],[false,true],[false,false]]) {
+    ui.sync(active, menu)
+    assert.equal(answers.hidden, !menu)
+  }
+})
+
+test('the top bar holds only settings and Menu until a panel opens', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8')
+  const actions = text => [...text.matchAll(/data-action="(\w+)"/g)].map(m => m[1])
+  const display = html.match(/<div class="display">([^]*?)<\/div>/)[1]
+  assert.deepEqual(actions(display), ['settings'])
+  assert.match(display, /aria-label="Settings" aria-expanded="false" aria-controls="settings"/)
+  assert.deepEqual(actions(html.match(/<div id="settings" hidden>([^]*?)<\/div>/)[1]),
+    ['Backquote', 'BracketLeft', 'BracketRight', 'Backslash', 'PageUp'])
+  assert.deepEqual(actions(html.match(/<div id="answers" hidden>([^]*?)<\/div>/)[1]), ['KeyY', 'KeyN', 'Enter'])
 })

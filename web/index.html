@@ -21,6 +21,9 @@
   </main>
   <div id="pad">
     <div class="display">
+      <button data-action="settings" aria-label="Settings" aria-expanded="false" aria-controls="settings">☰</button>
+    </div>
+    <div id="settings" hidden>
       <button data-action="Backquote">Color</button>
       <button data-action="BracketLeft">Grid −</button>
       <button data-action="BracketRight">Grid +</button>
@@ -28,10 +31,12 @@
       <button data-action="PageUp">Fullscreen</button>
     </div>
     <div class="menu">
+      <div id="answers" hidden>
+        <button data-action="KeyY">Y</button>
+        <button data-action="KeyN">N</button>
+        <button data-action="Enter">Enter</button>
+      </div>
       <button data-action="Escape">Menu</button>
-      <button data-action="KeyY">Y</button>
-      <button data-action="KeyN">N</button>
-      <button data-action="Enter">Enter</button>
     </div>
     <div class="movement">
       <button data-action="run" aria-pressed="false">Run</button>
