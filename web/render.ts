@@ -71,10 +71,10 @@ function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean
   return atlas
 }
 
-function pictureSize(availableW: number, availableH: number, columns: number, rows: number) {
+function pictureSize(availableW: number, availableH: number, columns: number, rows: number, touch: boolean) {
   const maxW = Math.floor(availableW / columns)
   const maxH = Math.floor(availableH / rows)
-  if (!maxW || !maxH) {
+  if (touch || !maxW || !maxH) {
     const scale = Math.min(availableW / 4, availableH / 3)
     return { width: Math.round(4 * scale), height: Math.round(3 * scale) }
   }
@@ -317,6 +317,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     const sampleColour = original ? colourSampler(columns, rows) : undefined
     let w = 1, h = 1
     let previousBox: DOMRect | undefined
+    let previousTouch = false
     let previousDpr = 0
     // A backing resize clears the canvas and changes tile dimensions, so the
     // next frame must re-upload every cell even if its tile data is unchanged.
@@ -329,15 +330,16 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       if (gl.isContextLost()) return
       const box = canvas.parentElement!.getBoundingClientRect()
       const dpr = devicePixelRatio
-      if (!previousBox || dpr !== previousDpr || box.width !== previousBox.width ||
+      const touch = canvas.ownerDocument?.documentElement.classList.contains('touch') ?? false
+      if (!previousBox || touch !== previousTouch || dpr !== previousDpr || box.width !== previousBox.width ||
           box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
         const x = alignedAxis(box.left, box.width, dpr)
         const y = alignedAxis(box.top, box.height, dpr)
-        const { width, height } = pictureSize(x.available, y.available, columns, rows)
-        canvas.style.width = `${width / dpr}px`
-        canvas.style.height = `${height / dpr}px`
-        canvas.style.left = `${x.offset(width)}px`
-        canvas.style.top = `${y.offset(height)}px`
+        const { width, height } = pictureSize(x.available, y.available, columns, rows, touch)
+        canvas.style.width = touch ? '' : `${width / dpr}px`
+        canvas.style.height = touch ? '' : `${height / dpr}px`
+        canvas.style.left = touch ? '' : `${x.offset(width)}px`
+        canvas.style.top = touch ? '' : `${y.offset(height)}px`
         w = Math.ceil(width / columns)
         h = Math.ceil(height / rows)
         if (!width || !height) {
@@ -362,6 +364,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           checkGpu(gl, 'WebGL2 atlas upload failed')
           forceUpload = true
         }
+        previousTouch = touch
         previousBox = box
         previousDpr = dpr
       }

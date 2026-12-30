@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ASCII DOOM</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -19,6 +19,41 @@
       <button hidden>Restart</button>
     </section>
   </main>
+  <div id="pad">
+    <div class="display">
+      <button data-action="Backquote">Color</button>
+      <button data-action="BracketLeft">Grid −</button>
+      <button data-action="BracketRight">Grid +</button>
+      <button data-action="Backslash">Open WAD</button>
+      <button data-action="PageUp">Fullscreen</button>
+    </div>
+    <div class="menu">
+      <button data-action="Escape">Menu</button>
+      <button data-action="KeyY">Y</button>
+      <button data-action="KeyN">N</button>
+      <button data-action="Enter">Enter</button>
+    </div>
+    <div class="movement">
+      <button data-action="run" aria-pressed="false">Run</button>
+      <button data-action="Tab">Map</button>
+    </div>
+    <div class="actions">
+      <button data-action="weapon" aria-expanded="false" aria-controls="weapons">Weapon</button>
+      <button data-action="Space">Use</button>
+    </div>
+    <div data-action="stick" aria-label="Move"><i></i></div>
+    <div data-action="turnStick" role="group" aria-label="Turn"><span>Turn</span><i></i></div>
+    <button data-action="fire">Fire</button>
+    <div id="weapons" hidden>
+      <button data-action="Digit1">1</button>
+      <button data-action="Digit2">2</button>
+      <button data-action="Digit3">3</button>
+      <button data-action="Digit4">4</button>
+      <button data-action="Digit5">5</button>
+      <button data-action="Digit6">6</button>
+      <button data-action="Digit7">7</button>
+    </div>
+  </div>
   <footer>
     <div>Move&nbsp;<b>WASD / arrows</b>　Turn&nbsp;<b>Click, then move mouse</b>　Fire&nbsp;<b>Left click / J / Ctrl</b>　Use&nbsp;<b>Space</b></div>
     <div>Menu&nbsp;<b>Esc / Enter</b>　Grid&nbsp;<b>[ ]</b>　Color&nbsp;<b>`</b>　Fullscreen&nbsp;<b>PageUp</b>　<b>Ctrl+W</b>&nbsp;may&nbsp;close&nbsp;the&nbsp;tab</div>

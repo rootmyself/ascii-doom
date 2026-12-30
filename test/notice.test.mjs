@@ -15,7 +15,7 @@ export function start(file) { return globalThis.__noticeStart(file) }
 const modules = makeTempDir('ascii-notice-')
 // 임시 디렉터리도 ESM 패키지 범위를 갖게 해 상위 package.json 설정과 무관하게 .ts 모듈을 읽는다.
 writeFileSync(join(modules.dir, 'package.json'), '{"type":"module"}')
-for (const name of ['main.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
+for (const name of ['main.ts', 'touch.ts', 'render.ts', 'ascii.ts', 'input.ts', 'session.ts'])
   writeFileSync(join(modules.dir, name), readFileSync(join(ROOT, 'web', name)))
 writeFileSync(join(modules.dir, 'engine.ts'), engineSource)
 
@@ -320,3 +320,99 @@ test('an atlas layout that cannot fit in MAX_TEXTURE_SIZE shows the same reload 
   assert.equal(env.pendingFrames(), 0)
   assert.equal(record.atlases.length, 0)
 })
+
+test('hybrid canvas accepts mouse lock after touch but ignores touch clicks', async () => {
+  const env = setupMain(fakeWebGL2().gl)
+  await importMain('hybrid')
+  env.resolveStart(fakeEngine())
+  await tick()
+  document.documentElement.classList = { contains: name => name === 'touch' }
+  let locks = 0
+  env.canvas.requestPointerLock = () => { locks++ }
+  env.dispatch('pointerdown', { pointerType: 'touch' })
+  env.canvas.onclick({ pointerType: 'touch' })
+  env.canvas.onclick({ sourceCapabilities: { firesTouchEvents: true } })
+  assert.equal(locks, 0)
+  env.dispatch('pointerdown', { pointerType: 'mouse' })
+  env.canvas.onclick({ pointerType: 'mouse' })
+  assert.equal(locks, 1)
+  env.dispatch('pointerdown', { pointerType: 'touch' })
+  env.canvas.onclick({})
+  assert.equal(locks, 1)
+  env.dispatch('pointerdown', { pointerType: 'mouse' })
+  env.canvas.onclick({})
+  assert.equal(locks, 2)
+})
+
+test('interleaved canvas clicks resolve their own source and retire pending pointers', async () => {
+  const env = setupMain(fakeWebGL2().gl)
+  await importMain('interleaved')
+  env.resolveStart(fakeEngine())
+  await tick()
+  let locks = 0
+  env.canvas.requestPointerLock = () => { locks++ }
+  const down = (pointerId, pointerType) => env.dispatch('pointerdown', { pointerId, pointerType })
+  const click = (event, expected) => {
+    env.canvas.onclick(event)
+    assert.equal(locks, expected)
+  }
+  down(2, 'touch')
+  down(1, 'mouse')
+  click({ pointerType: 'touch', pointerId: 2 }, 0)
+  click({ pointerId: 1 }, 1)
+  down(1, 'mouse')
+  down(3, 'touch')
+  click({ pointerType: 'mouse', pointerId: 1 }, 2)
+  click({ pointerId: 3 }, 2)
+  down(4, 'touch')
+  down(1, 'mouse')
+  click({ pointerId: 4 }, 2)
+  click({ pointerId: 1 }, 3)
+  down(1, 'mouse')
+  down(5, 'touch')
+  click({ pointerId: 1 }, 4)
+  click({ sourceCapabilities: { firesTouchEvents: true } }, 4)
+  down(6, 'touch')
+  down(1, 'mouse')
+  click({}, 4)
+  click({}, 4)
+  env.dispatch('pointercancel', { pointerId: 6 })
+  click({}, 5)
+  down(7, 'touch')
+  click({ sourceCapabilities: { firesTouchEvents: false } }, 6)
+  env.dispatch('pointercancel', { pointerId: 7 })
+  click({}, 7)
+  down(8, 'touch')
+  window.onblur()
+  click({}, 8)
+  down(9, 'touch')
+  click({ pointerId: 99 }, 8)
+  click({ pointerId: 9 }, 8)
+  click({}, 9)
+  down(10, 'touch')
+  document.onpointerup({ pointerId: 10 })
+  await new Promise(resolve => setTimeout(resolve, 550))
+  click({}, 10)
+})
+
+for (const firstDown of [1, 2]) {
+  for (const firstClick of [1, 2]) {
+    test(`sourceless clicks stay blocked with pending touch (down ${firstDown}, click ${firstClick})`, async () => {
+      const env = setupMain(fakeWebGL2().gl)
+      await importMain(`pending-${firstDown}-${firstClick}`)
+      env.resolveStart(fakeEngine())
+      await tick()
+      let locks = 0
+      env.canvas.requestPointerLock = () => { locks++ }
+      for (const pointerId of [firstDown, 3 - firstDown])
+        env.dispatch('pointerdown', { pointerId, pointerType: pointerId === 1 ? 'mouse' : 'touch' })
+      for (const pointerId of [firstClick, 3 - firstClick]) {
+        document.onpointerup({ pointerId })
+        env.canvas.onclick({})
+        assert.equal(locks, 0)
+      }
+      env.canvas.onclick({ pointerType: 'mouse' })
+      assert.equal(locks, 1)
+    })
+  }
+}

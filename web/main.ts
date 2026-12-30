@@ -1,3 +1,4 @@
+import { touch } from './touch.ts'
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
@@ -19,6 +20,13 @@ const input = controls(
   (pressed, key) => engine?._ad_key(+pressed, key),
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
 )
+const pad = document.querySelector('#pad') ? touch(input, shortcut) : undefined
+const canvasPointers = new Map<number, PointerEvent>()
+function release() {
+  canvasPointers.clear()
+  pad?.release()
+  input.release()
+}
 let prefs = settings(null, null)
 try {
   prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'))
@@ -60,7 +68,8 @@ function exitLock() {
 
 function stop(text: string, loading = false) {
   cancelAnimationFrame(frame)
-  input.release()
+  pad?.sync(false, false)
+  release()
   if (document.pointerLockElement) exitLock()
   engine = undefined
   canvas.hidden = true
@@ -97,6 +106,10 @@ function loop(now: number) {
       if (result) {
         stop((result === 1 ? 'Game ended. ' : 'An engine error occurred. ') + message(m))
         return
+      }
+      if (pad) {
+        const s = state()
+        pad.sync(s[0] === 0 && !s[6], !!s[5], s[4])
       }
     }
     if (count) {
@@ -142,10 +155,10 @@ picker.onchange = () => {
   void load()
 }
 restart.onclick = load
-window.onblur = input.release
+window.onblur = release
 document.onvisibilitychange = () => {
   cancelAnimationFrame(frame)
-  input.release()
+  release()
   due = clock()
   if (!document.hidden && engine) frame = requestAnimationFrame(loop)
 }
@@ -168,6 +181,7 @@ function shortcut(code: string) {
   switch (code) {
     case 'Backslash': picker.click(); return
     case 'PageUp':
+      if (!document.documentElement.requestFullscreen) return
       void (document.fullscreenElement ? document.exitFullscreen() :
         document.documentElement.requestFullscreen()).catch(() => {})
       return
@@ -180,6 +194,7 @@ function shortcut(code: string) {
 
 window.onkeydown = event => {
   if (event.metaKey || event.target === picker || event.target === restart) return
+  if ((event.target as HTMLElement)?.tagName === 'BUTTON' && ['Space','Enter'].includes(event.code)) return
   const code = event.code
   const menu = !!state()[5]
   if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp'].includes(code)) {
@@ -191,9 +206,33 @@ window.onkeydown = event => {
   }
 }
 window.onkeyup = event => input.up(event.code)
-canvas.onclick = () => {
+canvas.addEventListener('pointerdown', event => canvasPointers.set(event.pointerId, event))
+canvas.addEventListener('pointercancel', event => canvasPointers.delete(event.pointerId))
+document.onpointerup = event => {
+  // 클릭이 생략된 경우에도 같은 ID로 시작한 다음 입력은 지우지 않는다.
+  const pending = canvasPointers.get(event.pointerId)
+  if (!pending) return
+  setTimeout(() => {
+    if (canvasPointers.get(event.pointerId) === pending) canvasPointers.delete(event.pointerId)
+  }, 500)
+}
+canvas.onclick = event => {
+  const click = event as PointerEvent & { sourceCapabilities?: { firesTouchEvents: boolean } }
+  const touch = click.pointerType ? click.pointerType === 'touch' : click.sourceCapabilities?.firesTouchEvents
+  const pending = [...canvasPointers.values()]
+  const pendingTouch = pending.find(p => p.pointerType === 'touch')
+  let down = canvasPointers.get(click.pointerId)
+  if (click.pointerId == null) {
+    // 출처를 모르면 마우스 클릭이 대기 중인 터치를 먼저 지울 수 있다.
+    if (touch == null && pendingTouch) return
+    if (touch === false) down = pending.find(p => p.pointerType !== 'touch')
+    else if (touch === true) down = pendingTouch
+    else down = pending[0]
+  }
+  if (down) canvasPointers.delete(down.pointerId)
+  if (touch ?? ((down ?? pendingTouch)?.pointerType === 'touch')) return
   if (playing() && !state()[5] && !document.pointerLockElement)
-    void canvas.requestPointerLock()?.catch(() => {})
+    void canvas.requestPointerLock?.()?.catch(() => {})
 }
 document.onpointerlockchange = () => {
   input.lockChanged(document.pointerLockElement === canvas, playing(), !!state()[5])

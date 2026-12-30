@@ -23,16 +23,16 @@ export function keyboard(send: (pressed: boolean, key: number) => void) {
   const held = new Map<string, number>()
   const active = (key: number) => Array.from(held.values()).includes(key)
   return {
-    down(code: string, menu: boolean) {
+    down(code: string, menu: boolean, source = '') {
       const key = binding(code, menu)
-      if (key === undefined || held.has(code)) return
+      if (key === undefined || held.has(source + code)) return
       if (!active(key)) send(true, key)
-      held.set(code, key)
+      held.set(source + code, key)
     },
-    up(code: string) {
-      const key = held.get(code)
+    up(code: string, source = '') {
+      const key = held.get(source + code)
       if (key === undefined) return
-      held.delete(code)
+      held.delete(source + code)
       if (!active(key)) send(false, key)
     },
     release() {
@@ -45,19 +45,19 @@ export function keyboard(send: (pressed: boolean, key: number) => void) {
 export function controls(send: (pressed: boolean, key: number) => void,
                          mouse: (buttons: number, dx: number, dy: number) => void) {
   const keyboardInput = keyboard(send)
-  let buttons = 0
+  const firing = new Set<'mouse' | 'touch'>()
   let requested = false
   let captured = false
   let escapeSent = false
   let suppressUntil = 0
 
   function releaseMouse() {
-    buttons = 0
+    firing.clear()
     mouse(0, 0, 0)
   }
 
   return {
-    down(code: string, menu: boolean) {
+    down(code: string, menu: boolean, source = '') {
       if (code === 'Escape') {
         if (performance.now() < suppressUntil) return
         if (captured) {
@@ -67,16 +67,17 @@ export function controls(send: (pressed: boolean, key: number) => void,
           return
         }
       }
-      keyboardInput.down(code, menu)
+      keyboardInput.down(code, menu, source)
     },
-    up(code: string) {
+    up(code: string, source = '') {
       if (code === 'Escape') suppressUntil = 0
-      keyboardInput.up(code)
+      keyboardInput.up(code, source)
     },
-    move(dx: number) { mouse(buttons, dx, 0) },
-    fire(down: boolean) {
-      buttons = +down
-      mouse(buttons, 0, 0)
+    move(dx: number) { mouse(Number(firing.size > 0), dx, 0) },
+    fire(down: boolean, source: 'mouse' | 'touch' = 'mouse') {
+      if (down) firing.add(source)
+      else firing.delete(source)
+      mouse(Number(firing.size > 0), 0, 0)
     },
     release() {
       keyboardInput.release()
