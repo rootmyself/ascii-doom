@@ -102,7 +102,7 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
   font-size: 1.6em;
 }
 #pad [data-action=turn] { display: none; }
-#pad #weapons { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%,-50%); width: min(98%,400px); gap: min(var(--gap), 6px); background: #050705; }
+#pad #weapons { flex-wrap: wrap; position: absolute; inset: 50% auto auto 50%; transform: translate(-50%,-50%); width: min(98%,400px); gap: min(var(--gap), 6px); background: #050705; }
 #pad #weapons[hidden] { display: none; }
 @media (orientation: landscape) {
   .touch main { margin-top: calc(var(--target) + 2 * var(--gap)); }

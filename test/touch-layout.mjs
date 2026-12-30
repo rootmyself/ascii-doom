@@ -1,10 +1,16 @@
 // 터치 모드에서 게임 화면을 그린 뒤 브라우저에서 실행한다.
 export function checkTouchLayout() {
   const canvas = document.querySelector('canvas').getBoundingClientRect()
+  const panel = document.querySelector('#weapons')
+  if (panel.hidden) document.querySelector('[data-action="weapon"]').click()
+  if (panel.hidden || panel.querySelectorAll('button').length !== 7) throw Error('Weapon panel unavailable')
   const buttons = [...document.querySelectorAll('#pad button')].filter(b => b.offsetWidth)
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
   for (const button of buttons) {
     const r = button.getBoundingClientRect()
+    if (panel.contains(button) && (button.offsetWidth < 45 || button.offsetHeight < 45 ||
+        button.offsetLeft + button.offsetWidth > panel.clientWidth + 1))
+      throw Error('Clipped or undersized weapon: ' + button.textContent)
     if (r.width < 44 || r.height < 44 || r.left < 0 || r.top < 0 ||
         r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || button.scrollWidth > button.clientWidth + 1)
       throw Error('Clipped or undersized target: ' + button.textContent)
