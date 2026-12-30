@@ -2,6 +2,7 @@
 export function checkTouchLayout() {
   const canvas = document.querySelector('canvas').getBoundingClientRect()
   const panel = document.querySelector('#weapons')
+  checkTopBar()
   if (panel.hidden) document.querySelector('[data-action="weapon"]').click()
   if (panel.hidden || panel.querySelectorAll('button').length !== 7) throw Error('Weapon panel unavailable')
   const weapons = panel.getBoundingClientRect()
@@ -94,4 +95,36 @@ export function checkTouchLayout() {
       throw Error('Drag area blocked')
   }
   return [innerWidth, innerHeight, buttons.length]
+}
+
+function checkTopBar() {
+  const find = action => document.querySelector(`#pad [data-action="${action}"]`)
+  const shown = element => element.getClientRects().length > 0
+  const settings = document.querySelector('#settings'), gear = find('settings')
+  const answersOpen = !document.querySelector('#answers').hidden
+  if (!settings.hidden) gear.click()
+  if (shown(document.querySelector('header'))) throw Error('Header visible in touch mode')
+  for (const action of ['Backquote', 'BracketLeft', 'BracketRight', 'Backslash', 'PageUp'])
+    if (shown(find(action))) throw Error('Closed settings show ' + action)
+  for (const action of ['KeyY', 'KeyN', 'Enter'])
+    if (shown(find(action)) !== answersOpen) throw Error('Menu answers visibility is wrong')
+  const g = gear.getBoundingClientRect(), m = find('Escape').getBoundingClientRect()
+  if (Math.abs(g.top - m.top) > 1 || g.left > innerWidth / 4 || m.right < innerWidth * 3 / 4)
+    throw Error('Settings and Menu are not in the top corners')
+  gear.click()
+  if (settings.hidden || gear.getAttribute('aria-expanded') !== 'true') throw Error('Settings panel unavailable')
+  const visible = [...document.querySelectorAll('#pad button, #pad [data-action]')].filter(shown)
+  const panel = settings.getBoundingClientRect()
+  for (const control of visible) {
+    const r = control.getBoundingClientRect()
+    if (r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1)
+      throw Error('Control outside viewport with settings open: ' + control.dataset.action)
+    if (settings.contains(control)) {
+      if (r.width < 44 || r.height < 44 || control.scrollWidth > control.clientWidth + 1 ||
+          document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== control)
+        throw Error('Clipped, undersized or blocked setting: ' + control.textContent)
+    } else if (r.left < panel.right && r.right > panel.left && r.top < panel.bottom && r.bottom > panel.top)
+      throw Error('Settings panel overlaps ' + control.dataset.action)
+  }
+  gear.click()
 }

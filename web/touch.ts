@@ -64,8 +64,11 @@ export function touch(input: Input, shortcut: (code: string) => void) {
   const stick = pad.querySelector<HTMLElement>('[data-action="stick"] i')!
   const turnStick = pad.querySelector<HTMLElement>('[data-action="turnStick"] i')!
   const weapons = pad.querySelector<HTMLElement>('#weapons')!
+  const settings = pad.querySelector<HTMLElement>('#settings')!
+  const answers = pad.querySelector<HTMLElement>('#answers')!
   const run = pad.querySelector('button[data-action="run"]')!
   const weapon = pad.querySelector('button[data-action="weapon"]')!
+  const gear = pad.querySelector('button[data-action="settings"]')!
   const full = pad.querySelector<HTMLButtonElement>('button[data-action="PageUp"]')!
   full.hidden = !document.fullscreenEnabled || !root.requestFullscreen
   const pointers = gestures(input, (action, x, y) => {
@@ -85,15 +88,38 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (on) input.down('ShiftLeft', false, 'run')
     else input.up('ShiftLeft', 'run')
   }
+  // 무기와 설정 패널은 동시에 열리지 않는다.
+  function show(panel?: HTMLElement) {
+    for (const [element, button] of [[weapons, weapon], [settings, gear]] as const) {
+      element.hidden = element !== panel
+      button.setAttribute('aria-expanded', String(element === panel))
+    }
+  }
   function release() {
     pointers.release()
     runTouches.clear()
     screenTouches.clear()
     setRun(false)
-    weapons.hidden = true
-    weapon.setAttribute('aria-expanded', 'false')
+    show()
   }
-  function enable() { root.classList.add('touch') }
+  // iOS WebKit은 touch-action과 user-scalable=no를 무시하고 페이지를 확대할 수 있어 기본 동작도 막는다.
+  function blockZoom() {
+    document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content += ', maximum-scale=1, user-scalable=no'
+    const options = { passive: false }
+    const prevent = (e: Event) => { if (e.cancelable) e.preventDefault() }
+    window.addEventListener('gesturestart', prevent, options)
+    window.addEventListener('gesturechange', prevent, options)
+    window.addEventListener('touchmove', e => { if (e.touches.length > 1) prevent(e) }, options)
+    window.addEventListener('touchend', e => {
+      // 이 버튼들은 click으로 동작하므로 touchend를 막으면 눌리지 않는다.
+      if (!(e.target as Element).closest('section button, [data-action="Backslash"], [data-action="PageUp"]')) prevent(e)
+    }, options)
+  }
+  function enable() {
+    if (root.classList.contains('touch')) return
+    root.classList.add('touch')
+    blockZoom()
+  }
   if (matchMedia('(pointer: coarse)').matches) enable()
   window.addEventListener('touchstart', enable, { passive: true })
   matchMedia('(orientation: portrait)').addEventListener('change', release)
@@ -103,11 +129,9 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (action === 'run') setRun(!running)
     else if (action === 'weapon') {
       if (!weapons.hidden) release()
-      else {
-        weapons.hidden = false
-        weapon.setAttribute('aria-expanded', 'true')
-      }
-    } else if (action.startsWith('Digit')) {
+      else show(weapons)
+    } else if (action === 'settings') show(settings.hidden ? settings : undefined)
+    else if (action.startsWith('Digit')) {
       release()
       input.down(action, menu, 'weapon')
       input.up(action, 'weapon')
@@ -121,6 +145,12 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (!root.classList.contains('touch')) return
     const target = e.target as HTMLElement
     const control = target.closest<HTMLElement>('[data-action]')
+    if (!settings.hidden && e.pointerType === 'touch' && target.closest('main') && !target.closest('button')) {
+      // 설정을 닫는 터치는 회전이나 전체 화면으로 이어지지 않는다.
+      e.preventDefault()
+      show()
+      return
+    }
     const screen = target.closest('main') && !target.closest('section')
     if (!control && (!screen || e.pointerType !== 'touch')) return
     e.preventDefault()
@@ -166,6 +196,7 @@ export function touch(input: Input, shortcut: (code: string) => void) {
       release()
       playing = active
       menu = inMenu
+      answers.hidden = !inMenu
       root.classList.toggle('playing', active)
     },
   }
