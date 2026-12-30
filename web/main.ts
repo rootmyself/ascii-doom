@@ -223,10 +223,11 @@ canvas.onclick = event => {
   const pendingTouch = pending.find(p => p.pointerType === 'touch')
   let down = canvasPointers.get(click.pointerId)
   if (click.pointerId == null) {
-    // 출처가 없는 클릭은 대기 중인 터치를 먼저 소비해 마우스 잠금을 막는다.
+    // 출처를 모르면 마우스 클릭이 대기 중인 터치를 먼저 지울 수 있다.
+    if (touch == null && pendingTouch) return
     if (touch === false) down = pending.find(p => p.pointerType !== 'touch')
     else if (touch === true) down = pendingTouch
-    else down = pendingTouch ?? pending[0]
+    else down = pending[0]
   }
   if (down) canvasPointers.delete(down.pointerId)
   if (touch ?? ((down ?? pendingTouch)?.pointerType === 'touch')) return

@@ -375,6 +375,8 @@ test('interleaved canvas clicks resolve their own source and retire pending poin
   down(6, 'touch')
   down(1, 'mouse')
   click({}, 4)
+  click({}, 4)
+  env.dispatch('pointercancel', { pointerId: 6 })
   click({}, 5)
   down(7, 'touch')
   click({ sourceCapabilities: { firesTouchEvents: false } }, 6)
@@ -392,3 +394,25 @@ test('interleaved canvas clicks resolve their own source and retire pending poin
   await new Promise(resolve => setTimeout(resolve, 550))
   click({}, 10)
 })
+
+for (const firstDown of [1, 2]) {
+  for (const firstClick of [1, 2]) {
+    test(`sourceless clicks stay blocked with pending touch (down ${firstDown}, click ${firstClick})`, async () => {
+      const env = setupMain(fakeWebGL2().gl)
+      await importMain(`pending-${firstDown}-${firstClick}`)
+      env.resolveStart(fakeEngine())
+      await tick()
+      let locks = 0
+      env.canvas.requestPointerLock = () => { locks++ }
+      for (const pointerId of [firstDown, 3 - firstDown])
+        env.dispatch('pointerdown', { pointerId, pointerType: pointerId === 1 ? 'mouse' : 'touch' })
+      for (const pointerId of [firstClick, 3 - firstClick]) {
+        document.onpointerup({ pointerId })
+        env.canvas.onclick({})
+        assert.equal(locks, 0)
+      }
+      env.canvas.onclick({ pointerType: 'mouse' })
+      assert.equal(locks, 1)
+    })
+  }
+}
