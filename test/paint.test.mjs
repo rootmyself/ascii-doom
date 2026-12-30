@@ -1,7 +1,8 @@
 import { grids } from '../web/session.ts'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderer } from '../web/render.ts'
+import * as rendererModule from '../web/render.ts'
+const { renderer } = rendererModule
 import { mark, tiles } from '../web/ascii.ts'
 import { fakeWebGL2 } from './webgl-mock.mjs'
 
@@ -46,7 +47,7 @@ function stripCanvas() {
     rect(x, y, w, h) { rect = { x, y, w, h } },
     clip() { clip = rect },
     fillRect(x, y, w, h) { calls.push({ op: 'fillRect', x, y, w, h, fillStyle: this.fillStyle, clip }) },
-    fillText(text, x, y, max) { calls.push({ op: 'fillText', text, x, y, max, fillStyle: this.fillStyle, clip }) },
+    fillText(text, x, y, max) { calls.push({ op: 'fillText', text, x, y, max, fillStyle: this.fillStyle, globalAlpha: this.globalAlpha, clip }) },
     drawImage(...args) { calls.push({ op: 'drawImage', image: args[0], args }) },
   }
   return {
@@ -606,4 +607,128 @@ test('touch fills the largest 4:3 area even when switching modes without a resiz
   Object.assign(view, { width: 320, height: 640 })
   draw(frame, palette, marks)
   assert.deepEqual([canvas.width, canvas.height], [320, 240])
+})
+
+test('cell compensation scales with cell pixel size and leaves 10×23 and larger cells unchanged', () => {
+  const cellCompensation = rendererModule.cellCompensation
+  assert.equal(typeof cellCompensation, 'function')
+  assert.equal(cellCompensation(10, 23), 0)
+  assert.equal(cellCompensation(12, 30), 0)
+  assert.equal(cellCompensation(31, 71), 0)
+  assert.equal(cellCompensation(10, 20), 0)
+  for (const [width, height] of [[1, 1], [4, 3], [5, 6], [7, 8], [7, 11], [9, 17]]) {
+    const value = cellCompensation(width, height)
+    assert.ok(value > 0 && value <= 1, `${width}×${height}`)
+  }
+  assert.ok(cellCompensation(4, 3) >= cellCompensation(5, 6))
+  assert.ok(cellCompensation(5, 6) > cellCompensation(7, 8))
+  assert.ok(cellCompensation(7, 8) > cellCompensation(7, 17))
+  // Once the width caps the glyph, extra cell height no longer changes it.
+  assert.equal(cellCompensation(5, 10), cellCompensation(5, 20))
+})
+
+test('small cells add a same-shape brightness pass while letters and large cells stay single-pass', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  for (const original of [false, true]) {
+    created = []
+    const small = fakeWebGL2()
+    const smallCanvas = screenCanvas({ width: 320, height: 250 }, small.gl)
+    renderer(smallCanvas, 80, 25, '#73ff91', original)(frame, palette, marks)
+    assert.equal(created.length, 1)
+    const strip = created[0]
+    assert.deepEqual([small.record.uniforms.uTileW, small.record.uniforms.uTileH], [4, 10])
+    const columns = small.record.uniforms.uAtlasColumns
+    const bySlot = new Map()
+    for (const call of strip.calls.filter(call => call.op === 'fillText')) {
+      const key = `${call.clip.x},${call.clip.y}`
+      if (!bySlot.has(key)) bySlot.set(key, [])
+      bySlot.get(key).push(call)
+    }
+    assert.equal(bySlot.size, tiles.length)
+    const sceneAlpha = []
+    tiles.forEach((tile, slot) => {
+      const col = slot % columns, row = (slot - col) / columns
+      const calls = bySlot.get(`${col * 4},${row * 10}`)
+      if (tile.style === 'letter') {
+        assert.equal(calls.length, 1, `letter slot ${slot}`)
+        return
+      }
+      assert.equal(calls.length, 2, `glyph slot ${slot}`)
+      assert.equal(calls[1].text, calls[0].text)
+      assert.equal(calls[1].x, calls[0].x)
+      assert.equal(calls[1].y, calls[0].y)
+      assert.equal(calls[1].max, calls[0].max)
+      assert.ok(calls[1].globalAlpha > 0 && calls[1].globalAlpha <= calls[0].globalAlpha, `extra pass alpha ${slot}`)
+      if (tile.style === 'scene') {
+        sceneAlpha.push(1 - (1 - calls[0].globalAlpha) * (1 - calls[1].globalAlpha))
+      }
+    })
+    assert.equal(sceneAlpha.length, 14)
+    for (let level = 1; level < sceneAlpha.length; level++)
+      assert.ok(sceneAlpha[level] > sceneAlpha[level - 1], `scene level ${level} ordering`)
+
+    created = []
+    const large = fakeWebGL2()
+    const largeCanvas = screenCanvas({ width: 800, height: 575 }, large.gl)
+    renderer(largeCanvas, 80, 25, '#73ff91', original)(frame, palette, marks)
+    assert.deepEqual([large.record.uniforms.uTileW, large.record.uniforms.uTileH], [10, 23])
+    const largeTexts = created[0].calls.filter(call => call.op === 'fillText')
+    assert.equal(largeTexts.length, tiles.length)
+  }
+})
+
+test('phone-sized cells give mid, bright and line glyphs meaningful extra alpha', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  created = []
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 1560, height: 1170 }, gl)
+  canvas.ownerDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
+  renderer(canvas, 320, 200, '#73ff91', false)(frame, palette, marks)
+  assert.deepEqual([record.uniforms.uTileW, record.uniforms.uTileH], [5, 6])
+  const strip = created[0]
+  const columns = record.uniforms.uAtlasColumns
+  const bySlot = new Map()
+  for (const call of strip.calls.filter(call => call.op === 'fillText')) {
+    const key = `${call.clip.x},${call.clip.y}`
+    if (!bySlot.has(key)) bySlot.set(key, [])
+    bySlot.get(key).push(call)
+  }
+  const extraAlpha = tile => {
+    const slot = tiles.indexOf(tile)
+    const col = slot % columns, row = (slot - col) / columns
+    const calls = bySlot.get(`${col * 5},${row * 6}`)
+    assert.equal(calls.length, 2)
+    return calls[1].globalAlpha
+  }
+  const scene = level => tiles.find(tile => tile.style === 'scene' && tile.level === level)
+  const mid = extraAlpha(scene(7))
+  const bright = extraAlpha(scene(13))
+  const line = extraAlpha(tiles.find(tile => tile.style === 'line'))
+  assert.ok(mid >= .25, `mid extra alpha ${mid}`)
+  assert.ok(bright >= .8, `bright extra alpha ${bright}`)
+  assert.ok(line >= .8, `line extra alpha ${line}`)
+  assert.ok(line >= bright - .05, `line ${line} should match bright ${bright}`)
+})
+
+test('compensated scene levels keep strict ordering at full compensation k=1', () => {
+  const extraStrokeAlpha = rendererModule.extraStrokeAlpha
+  assert.equal(typeof extraStrokeAlpha, 'function')
+  const combined = []
+  for (let level = 0; level < 14; level++) {
+    const bright = level / 13
+    const alpha = .38 + .62 * bright
+    const extra = extraStrokeAlpha(alpha, 1, bright, false)
+    assert.ok(extra > 0 && extra < 1, `extra alpha level ${level}: ${extra}`)
+    combined.push(1 - (1 - alpha) * (1 - extra))
+  }
+  for (let level = 1; level < combined.length; level++)
+    assert.ok(combined[level] > combined[level - 1], `combined alpha level ${level}`)
+  for (const level of [11, 12]) assert.ok(combined[level] < 1, `level ${level} collapsed to 1`)
+  assert.ok(combined[12] > combined[11])
+  assert.equal(combined[13], 1)
+  assert.equal(extraStrokeAlpha(1, 1, 0, true), extraStrokeAlpha(1, 1, 1, false))
 })
