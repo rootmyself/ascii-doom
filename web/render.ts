@@ -25,11 +25,23 @@ function atlasLayout(tileW: number, tileH: number, maxSize: number): AtlasLayout
   return { columns, rows, width: columns * tileW, height: rows * tileH }
 }
 
+const referenceGlyph = Math.min(23, 10 * 1.65)
+
+// Small glyphs lose antialiased stroke coverage, so they get an extra pass of
+// the same glyph (never a larger shape) until cells reach the 10×23 px default.
+export function cellCompensation(tileW: number, tileH: number) {
+  const glyph = Math.min(tileH, tileW * 1.65)
+  return Math.max(0, Math.min(1, (referenceGlyph - glyph) / referenceGlyph))
+}
+
 function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
   const atlas = document.createElement('canvas')
   atlas.width = layout.width
   atlas.height = layout.height
   const pen = atlas.getContext('2d')!
+  // The extra pass re-covers antialiased strokes at small sizes. Its weight
+  // leans on brighter levels so shading and dark glyphs keep their contrast.
+  const compensate = cellCompensation(tileW, tileH) * 1.6
   if (!original) {
     pen.fillStyle = pageBackground
     pen.fillRect(0, 0, atlas.width, atlas.height)
@@ -65,7 +77,13 @@ function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean
         pen.fillStyle = '#000'
       }
     }
-    pen.fillText(glyph, left + tileW * (scale / 2 - x), top + tileH * (scale / 2 - y), tileW * scale)
+    const text = (alpha: number) => {
+      pen.globalAlpha = alpha
+      pen.fillText(glyph, left + tileW * (scale / 2 - x), top + tileH * (scale / 2 - y), tileW * scale)
+    }
+    const alpha = pen.globalAlpha
+    text(alpha)
+    if (style !== 'letter' && compensate > 0) text(Math.min(1, alpha * compensate * (.1 + .9 * bright * bright)))
     pen.restore()
   })
   return atlas
