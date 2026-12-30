@@ -328,7 +328,7 @@ test('renderer throws without WebGL2 and ignores frames after context loss', () 
 test('original colours follow lift and quantise per cell and letter cells skip tint', () => {
   created = []
   const { gl, record } = fakeWebGL2()
-  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  const canvas = screenCanvas({ width: 800, height: 575 }, gl)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   palette.set([255, 0, 0], 4)
@@ -733,48 +733,51 @@ test('compensated scene levels keep strict ordering at full compensation k=1', (
   assert.equal(extraStrokeAlpha(1, 1, 0, true), extraStrokeAlpha(1, 1, 1, false))
 })
 
-test('original colour boost preserves hue, black and shading order without clipping', () => {
-  const { originalGamma, boostOriginalColour, cellCompensation } = rendererModule
-  assert.equal(typeof originalGamma, 'function')
-  assert.equal(typeof boostOriginalColour, 'function')
+test('original boost table stays bounded and preserves hue, black and shading order', () => {
+  const { originalGamma, originalBoostTable, cellCompensation } = rendererModule
+  assert.equal(typeof originalBoostTable, 'function')
   assert.equal(originalGamma(0), 1)
   assert.ok(originalGamma(cellCompensation(4, 10)) > originalGamma(cellCompensation(7, 8)))
   assert.ok(originalGamma(cellCompensation(7, 8)) > 1)
   const gamma = originalGamma(cellCompensation(5, 6))
-  assert.ok(gamma > 1.5)
-  assert.deepEqual(boostOriginalColour(0, 0, 0, gamma), [0, 0, 0])
-  assert.deepEqual(boostOriginalColour(120, 60, 30, 1), [120, 60, 30])
-  const dark = boostOriginalColour(160, 80, 40, gamma)
-  assert.ok(dark[0] > 190, `dark-mid peak ${dark[0]}`)
-  assert.ok(Math.abs(dark[1] / dark[0] - .5) < 1e-9)
-  assert.ok(Math.abs(dark[2] / dark[0] - .25) < 1e-9)
-  assert.ok(dark[0] < 255 && dark[1] < 255 && dark[2] < 255)
-  const greys = [100, 160, 200, 240, 255].map(v => boostOriginalColour(v, v, v, gamma)[0])
+  assert.ok(gamma > 1.5 && gamma <= 2.1, `gamma ${gamma}`)
+  const table = originalBoostTable(gamma)
+  const lookup = (r, g, b) => {
+    const row = Math.max(r, g, b) << 8
+    return [table[row + r], table[row + g], table[row + b]]
+  }
+  assert.deepEqual(lookup(0, 0, 0), [0, 0, 0])
+  const [r, g, b] = lookup(160, 80, 40)
+  assert.ok(r >= 192 && r <= 224, `dark-mid peak ${r}`)
+  assert.ok(Math.abs(g / r - .5) < .06)
+  assert.ok(Math.abs(b / r - .25) < .06)
+  assert.ok(r < 255 && g < 255 && b < 255)
+  const greys = [64, 128, 192, 240, 255].map(v => lookup(v, v, v)[0])
   for (let i = 1; i < greys.length; i++) assert.ok(greys[i] > greys[i - 1], `grey order ${i}`)
   assert.equal(greys[4], 255)
 })
 
-test('original boost scales with cell size, leaves mono and large cells unchanged', () => {
-  const { originalGamma, cellCompensation } = rendererModule
+test('uploaded Original data boosts only small cells; mono and large cells stay raw', () => {
   const { frame, palette, marks } = blank()
   frame.fill(1)
-  palette.set([255, 255, 255], 4)
+  palette.set([160, 80, 40], 4)
   const touchDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
+
   created = []
   const small = fakeWebGL2()
   const smallCanvas = screenCanvas({ width: 1560, height: 1170 }, small.gl)
   smallCanvas.ownerDocument = touchDocument
   renderer(smallCanvas, 320, 200, '#f3f3f3', true)(frame, palette, marks)
   assert.deepEqual([small.record.uniforms.uTileW, small.record.uniforms.uTileH], [5, 6])
-  const expected = originalGamma(cellCompensation(5, 6))
-  assert.ok(expected > 1.5)
-  assert.ok(Math.abs(small.record.uniforms.uOriginalGamma - expected) < 1e-9)
+  const boosted = small.record.uploads.at(-1)
+  assert.ok(boosted[0] > 0 && boosted[0] < letterStart)
+  assert.equal(boosted[1], 0xd06030)
 
   const mono = fakeWebGL2()
   const monoCanvas = screenCanvas({ width: 1560, height: 1170 }, mono.gl)
   monoCanvas.ownerDocument = touchDocument
   renderer(monoCanvas, 320, 200, '#73ff91', false)(frame, palette, marks)
-  assert.equal(mono.record.uniforms.uOriginalGamma, 1)
+  assert.equal(mono.record.uniforms.uOriginal, 0)
   const monoCells = mono.record.uploads.at(-1)
   for (let i = 0; i < 320 * 200; i++) assert.equal(monoCells[i * 2 + 1], 0)
 
@@ -782,5 +785,29 @@ test('original boost scales with cell size, leaves mono and large cells unchange
   const largeCanvas = screenCanvas({ width: 800, height: 575 }, large.gl)
   renderer(largeCanvas, 80, 25, '#f3f3f3', true)(frame, palette, marks)
   assert.deepEqual([large.record.uniforms.uTileW, large.record.uniforms.uTileH], [10, 23])
-  assert.equal(large.record.uniforms.uOriginalGamma, 1)
+  assert.equal(large.record.uploads.at(-1)[1], 0xa05030)
+
+  const view = { width: 1560, height: 1170 }
+  let touch = true
+  const resize = fakeWebGL2()
+  const resizeCanvas = screenCanvas(view, resize.gl)
+  resizeCanvas.ownerDocument = { documentElement: { classList: { contains: name => touch && name === 'touch' } } }
+  const draw = renderer(resizeCanvas, 320, 200, '#f3f3f3', true)
+  draw(frame, palette, marks)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xd06030)
+  touch = false
+  Object.assign(view, { width: 6400, height: 4800 })
+  draw(frame, palette, marks)
+  assert.deepEqual([resize.record.uniforms.uTileW, resize.record.uniforms.uTileH], [20, 24])
+  assert.equal(resize.record.uploads.at(-1)[1], 0xa05030)
+  touch = true
+  Object.assign(view, { width: 1560, height: 1170 })
+  draw(frame, palette, marks)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xd06030)
+
+  const gridChange = fakeWebGL2()
+  const gridCanvas = screenCanvas({ width: 1560, height: 1170 }, gridChange.gl)
+  gridCanvas.ownerDocument = touchDocument
+  renderer(gridCanvas, 80, 25, '#f3f3f3', true)(frame, palette, marks)
+  assert.equal(gridChange.record.uploads.at(-1)[1], 0xa05030)
 })

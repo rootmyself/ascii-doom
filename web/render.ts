@@ -46,17 +46,24 @@ export function extraStrokeAlpha(alpha: number, compensation: number, bright: nu
 
 const originalGammaGain = 1.5
 
-// Original colours come from Doom's dark palette. Lift only their peak value
-// on dense cells, keeping every channel ratio (hue and saturation) intact.
+// lift() in ascii.ts already raises non-black palette peaks to ~158/255, but
+// dense cells still look dim because tiny glyphs lose stroke coverage. Lift the
+// peak value further on dense cells, keeping every channel ratio intact.
 export function originalGamma(compensation: number) {
   return 1 + Math.max(0, Math.min(1, compensation)) * originalGammaGain
 }
 
-export function boostOriginalColour(r: number, g: number, b: number, gamma: number): [number, number, number] {
-  const peak = Math.max(r, g, b)
-  if (!peak || !(gamma > 1)) return [r, g, b]
-  const scale = (peak / 255) ** (1 / gamma - 1)
-  return [r * scale, g * scale, b * scale]
+// Maps (peak << 8) | channel to the quantised channel value after the lift.
+// Rebuilt only when the cell gamma changes, so each frame is a table lookup.
+export function originalBoostTable(gamma: number) {
+  const table = new Uint8Array(256 * 256)
+  for (let peak = 1; peak < 256; peak++) {
+    const scale = (peak / 255) ** (1 / gamma - 1)
+    const row = peak << 8
+    for (let channel = 0; channel <= peak; channel++)
+      table[row + channel] = quantised[Math.min(255, Math.round(channel * scale))]
+  }
+  return table
 }
 
 function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
@@ -187,7 +194,6 @@ uniform int uTileH;
 uniform int uAtlasColumns;
 uniform int uLetterStart;
 uniform int uOriginal;
-uniform float uOriginalGamma;
 uniform vec3 uPage;
 flat in uint vTile;
 flat in uint vColour;
@@ -210,10 +216,6 @@ void main() {
       return;
     }
     vec3 colour = vec3(float((vColour >> 16u) & 255u), float((vColour >> 8u) & 255u), float(vColour & 255u)) / 255.;
-    if (uOriginalGamma > 1.) {
-      float peak = max(colour.r, max(colour.g, colour.b));
-      if (peak > 0.) colour *= pow(peak, 1. / uOriginalGamma - 1.);
-    }
     outColor = vec4(mix(uPage, colour, tex.a), 1.);
     return;
   }
@@ -323,7 +325,6 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       atlasColumns: gl.getUniformLocation(program, 'uAtlasColumns'),
       letterStart: gl.getUniformLocation(program, 'uLetterStart'),
       original: gl.getUniformLocation(program, 'uOriginal'),
-      originalGamma: gl.getUniformLocation(program, 'uOriginalGamma'),
       page: gl.getUniformLocation(program, 'uPage'),
       atlas: gl.getUniformLocation(program, 'uAtlas'),
     }
@@ -364,6 +365,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     const compose = composer(columns, rows)
     const sampleColour = original ? colourSampler(columns, rows) : undefined
     let w = 1, h = 1
+    let boostGamma = 1
+    let boostTable: Uint8Array | undefined
     let previousBox: DOMRect | undefined
     let previousTouch = false
     let previousDpr = 0
@@ -394,8 +397,13 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           previousBox = undefined
           return
         }
-        gl.useProgram(gpu.program)
-        gl.uniform1f(uniforms.originalGamma, original ? originalGamma(cellCompensation(w, h)) : 1)
+        if (original) {
+          const gamma = originalGamma(cellCompensation(w, h))
+          if (gamma !== boostGamma) {
+            boostGamma = gamma
+            boostTable = gamma > 1 ? originalBoostTable(gamma) : undefined
+          }
+        }
         if (!previousBox || width !== canvas.width || height !== canvas.height) {
           canvas.width = width
           canvas.height = height
@@ -427,7 +435,13 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
         let colour = 0
         if (rgb && tile && isLetterTile[tile] !== 1) {
           const at = i * 3
-          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at + 1]] << 8) | quantised[rgb[at + 2]]
+          const r = rgb[at], g = rgb[at + 1], b = rgb[at + 2]
+          if (boostTable) {
+            const row = Math.max(r, g, b) << 8
+            colour = (boostTable[row + r] << 16) | (boostTable[row + g] << 8) | boostTable[row + b]
+          } else {
+            colour = (quantised[r] << 16) | (quantised[g] << 8) | quantised[b]
+          }
         }
         const at = i * 2
         cellData[at] = tile
