@@ -320,3 +320,18 @@ test('an atlas layout that cannot fit in MAX_TEXTURE_SIZE shows the same reload 
   assert.equal(env.pendingFrames(), 0)
   assert.equal(record.atlases.length, 0)
 })
+
+test('hybrid canvas accepts mouse lock after touch but ignores touch clicks', async () => {
+  const env = setupMain(fakeWebGL2().gl)
+  await importMain('hybrid')
+  env.resolveStart(fakeEngine())
+  await tick()
+  document.documentElement.classList = { contains: name => name === 'touch' }
+  let locks = 0
+  env.canvas.requestPointerLock = () => { locks++ }
+  env.canvas.onclick({ pointerType: 'touch' })
+  env.canvas.onclick({ sourceCapabilities: { firesTouchEvents: true } })
+  assert.equal(locks, 0)
+  env.canvas.onclick({ pointerType: 'mouse' })
+  assert.equal(locks, 1)
+})
