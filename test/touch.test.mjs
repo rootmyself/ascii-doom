@@ -52,7 +52,8 @@ async function setupTouch(t) {
     },
     requestFullscreen() {},
   }
-  const pad = { querySelector: name => elements[name] ??= {
+  const pad = { getBoundingClientRect: () => ({ left: 173, width: 400 }), querySelector: name => elements[name] ??= {
+    parentElement: { clientWidth: 130, clientHeight: 130 }, offsetWidth: 52,
     style: {}, setAttribute(name, value) { this[name] = value },
   } }
   globalThis.document = { documentElement: root, fullscreenEnabled: true, querySelector: () => pad }
@@ -63,12 +64,12 @@ async function setupTouch(t) {
     for (const name of ['document', 'window', 'matchMedia', 'innerWidth']) delete globalThis[name]
   })
   const ui = touch(input, code => shortcuts.push(code))
-  function down(pointerId, action) {
+  function down(pointerId, action, clientX = 300) {
     const target = {
       closest: selector => (selector === 'main' && !action) || (selector === '[data-action]' && action ? { dataset: { action } } : null),
       setPointerCapture() {},
     }
-    events.pointerdown({ pointerId, target, pointerType: 'touch', clientX: 300, clientY: 30, preventDefault() {} })
+    events.pointerdown({ pointerId, target, pointerType: 'touch', clientX, clientY: 30, preventDefault() {} })
   }
   ui.sync(true, false)
   return { ui, down, events, elements, keys, mouse, shortcuts, input, pad, root, touch }
@@ -209,4 +210,31 @@ test('menu arrows stay held until both sticks release and reset on transitions',
   events.pointermove({ pointerId: 3, clientX: 270, clientY: 30 })
   events.orientationchange()
   assert.deepEqual(keys.slice(-2), [[true,172],[false,172]])
+})
+
+test('drag turn starts at the canvas center and remains available in the outer turn area', async t => {
+  const { down, events, mouse } = await setupTouch(t)
+  globalThis.innerWidth = 844
+  for (const x of [372, 373, 400, 700]) {
+    down(1, x === 700 ? 'turn' : undefined, x)
+    events.pointermove({ pointerId: 1, clientX: x + 9, clientY: 30 })
+    events.pointerup({ pointerId: 1 })
+  }
+  assert.deepEqual(mouse, [[0,9,0],[0,9,0],[0,9,0]])
+})
+
+test('small sticks bound visual travel without changing the input threshold', async t => {
+  const { down, events, elements, keys } = await setupTouch(t)
+  for (const action of ['stick', 'turnStick']) {
+    const knob = elements[`[data-action="${action}"] i`]
+    knob.parentElement = { clientWidth: 62, clientHeight: 62 }
+    knob.offsetWidth = 24
+    down(1, action)
+    events.pointermove({ pointerId: 1, clientX: 311, clientY: 30 })
+    assert.equal(keys.at(-1)[0], true)
+    events.pointermove({ pointerId: 1, clientX: 400, clientY: 30 })
+    const travel = parseFloat(knob.style.transform.slice('translate('.length))
+    assert.ok(travel > 10 && travel <= 19)
+    events.pointerup({ pointerId: 1 })
+  }
 })

@@ -1,5 +1,7 @@
 import type { controls } from './input.ts'
 
+const maxTravel = 34
+
 type Input = ReturnType<typeof controls>
 type Point = { action: string, x: number, y: number, directions: string[] }
 
@@ -37,7 +39,7 @@ export function gestures(input: Input, paint: (action: string, x: number, y: num
       if (isStick(p.action)) {
         const turning = p.action === 'turnStick'
         const dy = turning ? 0 : y - p.y
-        const scale = Math.max(1, Math.hypot(dx, dy) / 34)
+        const scale = Math.max(1, Math.hypot(dx, dy) / maxTravel)
         paint(p.action, dx / scale, dy / scale)
         const next = []
         if (Math.abs(dx) / scale > 10)
@@ -57,6 +59,7 @@ export function gestures(input: Input, paint: (action: string, x: number, y: num
 
 export function touch(input: Input, shortcut: (code: string) => void) {
   const root = document.documentElement
+  const canvas = document.querySelector('canvas')!
   const pad = document.querySelector<HTMLElement>('#pad')!
   const stick = pad.querySelector<HTMLElement>('[data-action="stick"] i')!
   const turnStick = pad.querySelector<HTMLElement>('[data-action="turnStick"] i')!
@@ -67,7 +70,10 @@ export function touch(input: Input, shortcut: (code: string) => void) {
   full.hidden = !document.fullscreenEnabled || !root.requestFullscreen
   const pointers = gestures(input, (action, x, y) => {
     const knob = action === 'turnStick' ? turnStick : stick
-    knob.style.transform = `translate(${x}px,${y}px)`
+    const base = knob.parentElement!
+    const radius = (Math.min(base.clientWidth, base.clientHeight) - knob.offsetWidth) / 2
+    const scale = Math.max(0, Math.min(1, (radius - 1) / maxTravel))
+    knob.style.transform = `translate(${x * scale}px,${y * scale}px)`
   })
   let playing = false, menu = false, running = false
   let lastLevelTime = 0
@@ -120,7 +126,11 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     e.preventDefault()
     target.setPointerCapture(e.pointerId)
     if (screen && playing && !menu) screenTouches.add(e.pointerId)
-    const action = control?.dataset.action ?? (e.clientX >= innerWidth / 2 ? 'turn' : '')
+    let action = control?.dataset.action
+    if (screen) {
+      const view = canvas.getBoundingClientRect()
+      if (e.clientX >= view.left + view.width / 2) action = 'turn'
+    }
     // 파일 선택과 전체 화면은 터치가 끝날 때 사용자 활성화가 생긴다.
     if (action === 'run') runTouches.add(e.pointerId)
     else if (action && action !== 'Backslash' && action !== 'PageUp')
