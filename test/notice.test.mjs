@@ -329,9 +329,17 @@ test('hybrid canvas accepts mouse lock after touch but ignores touch clicks', as
   document.documentElement.classList = { contains: name => name === 'touch' }
   let locks = 0
   env.canvas.requestPointerLock = () => { locks++ }
+  env.dispatch('pointerdown', { pointerType: 'touch' })
   env.canvas.onclick({ pointerType: 'touch' })
   env.canvas.onclick({ sourceCapabilities: { firesTouchEvents: true } })
   assert.equal(locks, 0)
+  env.dispatch('pointerdown', { pointerType: 'mouse' })
   env.canvas.onclick({ pointerType: 'mouse' })
   assert.equal(locks, 1)
+  env.dispatch('pointerdown', { pointerType: 'touch' })
+  env.canvas.onclick({})
+  assert.equal(locks, 1)
+  env.dispatch('pointerdown', { pointerType: 'mouse' })
+  env.canvas.onclick({})
+  assert.equal(locks, 2)
 })

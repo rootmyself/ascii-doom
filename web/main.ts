@@ -204,9 +204,10 @@ window.onkeydown = event => {
   }
 }
 window.onkeyup = event => input.up(event.code)
-canvas.onclick = event => {
-  const source = (event as MouseEvent & { sourceCapabilities?: { firesTouchEvents: boolean } }).sourceCapabilities
-  if ((event as PointerEvent).pointerType === 'touch' || source?.firesTouchEvents) return
+let canvasPointer = ''
+canvas.addEventListener('pointerdown', event => { canvasPointer = event.pointerType })
+canvas.onclick = () => {
+  if (canvasPointer === 'touch') return
   if (playing() && !state()[5] && !document.pointerLockElement)
     void canvas.requestPointerLock?.()?.catch(() => {})
 }
