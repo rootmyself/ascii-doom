@@ -21,7 +21,9 @@ const input = controls(
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
 )
 const pad = document.querySelector('#pad') ? touch(input, shortcut) : undefined
+const canvasPointers = new Map<number, PointerEvent>()
 function release() {
+  canvasPointers.clear()
   pad?.release()
   input.release()
 }
@@ -204,10 +206,30 @@ window.onkeydown = event => {
   }
 }
 window.onkeyup = event => input.up(event.code)
-let canvasPointer = ''
-canvas.addEventListener('pointerdown', event => { canvasPointer = event.pointerType })
-canvas.onclick = () => {
-  if (canvasPointer === 'touch') return
+canvas.addEventListener('pointerdown', event => canvasPointers.set(event.pointerId, event))
+canvas.addEventListener('pointercancel', event => canvasPointers.delete(event.pointerId))
+document.onpointerup = event => {
+  // 클릭이 생략된 경우에도 같은 ID로 시작한 다음 입력은 지우지 않는다.
+  const pending = canvasPointers.get(event.pointerId)
+  if (!pending) return
+  setTimeout(() => {
+    if (canvasPointers.get(event.pointerId) === pending) canvasPointers.delete(event.pointerId)
+  }, 500)
+}
+canvas.onclick = event => {
+  const click = event as PointerEvent & { sourceCapabilities?: { firesTouchEvents: boolean } }
+  const touch = click.pointerType ? click.pointerType === 'touch' : click.sourceCapabilities?.firesTouchEvents
+  const pending = [...canvasPointers.values()]
+  const pendingTouch = pending.find(p => p.pointerType === 'touch')
+  let down = canvasPointers.get(click.pointerId)
+  if (click.pointerId == null) {
+    // 출처가 없는 클릭은 대기 중인 터치를 먼저 소비해 마우스 잠금을 막는다.
+    if (touch === false) down = pending.find(p => p.pointerType !== 'touch')
+    else if (touch === true) down = pendingTouch
+    else down = pendingTouch ?? pending[0]
+  }
+  if (down) canvasPointers.delete(down.pointerId)
+  if (touch ?? ((down ?? pendingTouch)?.pointerType === 'touch')) return
   if (playing() && !state()[5] && !document.pointerLockElement)
     void canvas.requestPointerLock?.()?.catch(() => {})
 }
