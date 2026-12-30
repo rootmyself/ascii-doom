@@ -1,0 +1,149 @@
+import type { controls } from './input.ts'
+
+type Input = ReturnType<typeof controls>
+type Point = { action: string, x: number, y: number }
+
+export function gestures(input: Input, paint: (x: number, y: number) => void) {
+  const points = new Map<number, Point>()
+  let directions: string[] = []
+  function steer(next: string[]) {
+    for (const code of directions) if (!next.includes(code)) input.up(code, 'stick')
+    for (const code of next) if (!directions.includes(code)) input.down(code, false, 'stick')
+    directions = next
+  }
+  function end(id: number) {
+    const point = points.get(id)
+    if (!point) return
+    points.delete(id)
+    if (point.action === 'stick') {
+      steer([])
+      paint(0, 0)
+    } else if (point.action === 'fire') {
+      if (![...points.values()].some(p => p.action === 'fire')) input.fire(false)
+    } else if (point.action !== 'turn') input.up(point.action, String(id))
+  }
+  return {
+    start(id: number, action: string, x: number, y: number, menu: boolean) {
+      end(id)
+      if (action === 'stick' && [...points.values()].some(p => p.action === action)) return
+      points.set(id, { action, x, y })
+      if (action === 'fire') input.fire(true)
+      else if (action !== 'stick' && action !== 'turn') input.down(action, menu, String(id))
+    },
+    move(id: number, x: number, y: number, menu: boolean) {
+      const p = points.get(id)
+      if (!p) return
+      const dx = x - p.x, dy = y - p.y
+      if (p.action === 'stick') {
+        const scale = Math.max(1, Math.hypot(dx, dy) / 34)
+        paint(dx / scale, dy / scale)
+        const next = []
+        if (Math.abs(dx) / scale > 10)
+          next.push(menu ? (dx < 0 ? 'ArrowLeft' : 'ArrowRight') : (dx < 0 ? 'KeyA' : 'KeyD'))
+        if (Math.abs(dy) / scale > 10) next.push(dy < 0 ? 'ArrowUp' : 'ArrowDown')
+        steer(next)
+      } else if (p.action === 'turn' || p.action === 'fire') {
+        const delta = Math.round(dx)
+        if (delta) input.move(delta)
+        p.x += delta
+      }
+    },
+    end,
+    release() { for (const id of points.keys()) end(id) },
+  }
+}
+
+export function touch(input: Input, shortcut: (code: string) => void) {
+  const root = document.documentElement
+  const pad = document.querySelector<HTMLElement>('#pad')!
+  const stick = pad.querySelector<HTMLElement>('i')!
+  const weapons = pad.querySelector<HTMLElement>('#weapons')!
+  const run = pad.querySelector('button[data-action="run"]')!
+  const weapon = pad.querySelector('button[data-action="weapon"]')!
+  const full = pad.querySelector<HTMLButtonElement>('button[data-action="PageUp"]')!
+  full.hidden = !document.fullscreenEnabled || !root.requestFullscreen
+  const pointers = gestures(input, (x, y) => {
+    stick.style.transform = `translate(${x}px,${y}px)`
+  })
+  let playing = false, menu = false, running = false
+  const screenTouches = new Set<number>()
+  function setRun(on: boolean) {
+    running = on
+    run.setAttribute('aria-pressed', String(on))
+    if (on) input.down('ShiftLeft', false, 'run')
+    else input.up('ShiftLeft', 'run')
+  }
+  function release() {
+    pointers.release()
+    screenTouches.clear()
+    setRun(false)
+    weapons.hidden = true
+    weapon.setAttribute('aria-expanded', 'false')
+  }
+  function enable() { root.classList.add('touch') }
+  if (matchMedia('(pointer: coarse)').matches) enable()
+  window.addEventListener('touchstart', enable, { passive: true })
+  matchMedia('(orientation: portrait)').addEventListener('change', release)
+  window.addEventListener('orientationchange', release)
+
+  function press(action: string, id: number, x: number, y: number) {
+    if (action === 'run') setRun(!running)
+    else if (action === 'weapon') {
+      if (!weapons.hidden) release()
+      else {
+        weapons.hidden = false
+        weapon.setAttribute('aria-expanded', 'true')
+      }
+    } else if (action.startsWith('Digit')) {
+      release()
+      input.down(action, menu, 'weapon')
+      input.up(action, 'weapon')
+    } else if (['Backquote','BracketLeft','BracketRight','Backslash','PageUp'].includes(action)) {
+      if (action === 'Backslash') release()
+      shortcut(action)
+    } else pointers.start(id, action, x, y, menu)
+  }
+  window.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') enable()
+    if (!root.classList.contains('touch')) return
+    const target = e.target as HTMLElement
+    const control = target.closest<HTMLElement>('[data-action]')
+    const screen = target.closest('main') && !target.closest('section')
+    if (!control && (!screen || e.pointerType !== 'touch')) return
+    e.preventDefault()
+    target.setPointerCapture(e.pointerId)
+    if (screen && playing) screenTouches.add(e.pointerId)
+    const action = control?.dataset.action ?? (e.clientX >= innerWidth / 2 ? 'turn' : '')
+    // 파일 선택과 전체 화면은 터치가 끝날 때 사용자 활성화가 생긴다.
+    if (action && action !== 'Backslash' && action !== 'PageUp')
+      press(action, e.pointerId, e.clientX, e.clientY)
+  })
+  window.addEventListener('pointermove', e => pointers.move(e.pointerId, e.clientX, e.clientY, menu))
+  function cancel(e: PointerEvent) {
+    screenTouches.delete(e.pointerId)
+    pointers.end(e.pointerId)
+  }
+  window.addEventListener('pointercancel', cancel)
+  window.addEventListener('lostpointercapture', cancel)
+  window.addEventListener('pointerup', e => {
+    if (screenTouches.has(e.pointerId) && !full.hidden && !document.fullscreenElement) shortcut('PageUp')
+    cancel(e)
+  })
+  pad.onclick = e => {
+    const action = (e.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action
+    if (action && (!e.detail || action === 'PageUp' || action === 'Backslash')) {
+      press(action, -1, 0, 0)
+      pointers.end(-1)
+    }
+  }
+  return {
+    release,
+    sync(active: boolean, inMenu: boolean) {
+      if (playing === active && menu === inMenu) return
+      release()
+      playing = active
+      menu = inMenu
+      root.classList.toggle('playing', active)
+    },
+  }
+}

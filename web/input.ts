@@ -23,16 +23,16 @@ export function keyboard(send: (pressed: boolean, key: number) => void) {
   const held = new Map<string, number>()
   const active = (key: number) => Array.from(held.values()).includes(key)
   return {
-    down(code: string, menu: boolean) {
+    down(code: string, menu: boolean, source = '') {
       const key = binding(code, menu)
-      if (key === undefined || held.has(code)) return
+      if (key === undefined || held.has(source + code)) return
       if (!active(key)) send(true, key)
-      held.set(code, key)
+      held.set(source + code, key)
     },
-    up(code: string) {
-      const key = held.get(code)
+    up(code: string, source = '') {
+      const key = held.get(source + code)
       if (key === undefined) return
-      held.delete(code)
+      held.delete(source + code)
       if (!active(key)) send(false, key)
     },
     release() {
@@ -57,7 +57,7 @@ export function controls(send: (pressed: boolean, key: number) => void,
   }
 
   return {
-    down(code: string, menu: boolean) {
+    down(code: string, menu: boolean, source = '') {
       if (code === 'Escape') {
         if (performance.now() < suppressUntil) return
         if (captured) {
@@ -67,11 +67,11 @@ export function controls(send: (pressed: boolean, key: number) => void,
           return
         }
       }
-      keyboardInput.down(code, menu)
+      keyboardInput.down(code, menu, source)
     },
-    up(code: string) {
+    up(code: string, source = '') {
       if (code === 'Escape') suppressUntil = 0
-      keyboardInput.up(code)
+      keyboardInput.up(code, source)
     },
     move(dx: number) { mouse(buttons, dx, 0) },
     fire(down: boolean) {
