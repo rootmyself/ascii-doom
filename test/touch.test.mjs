@@ -318,3 +318,29 @@ test('the top bar holds only settings and Menu until a panel opens', () => {
     ['Backquote', 'BracketLeft', 'BracketRight', 'Backslash', 'PageUp'])
   assert.deepEqual(actions(html.match(/<div id="answers" hidden>([^]*?)<\/div>/)[1]), ['KeyY', 'KeyN', 'Enter'])
 })
+
+test('page zoom is blocked only in touch mode without cancelling click buttons', async t => {
+  const { down, events, viewport, options, classes } = await setupTouch(t)
+  assert.equal(viewport.content, 'width=device-width')
+  for (const type of ['gesturestart', 'gesturechange', 'touchmove', 'touchend']) assert.equal(events[type], undefined)
+  down(1, 'Space')
+  events.touchstart()
+  assert.ok(classes.has('touch'))
+  assert.equal(viewport.content, 'width=device-width, maximum-scale=1, user-scalable=no')
+  const prevented = (type, event = {}) => {
+    let result = false
+    assert.equal(options[type].passive, false)
+    events[type]({ cancelable: true, preventDefault() { result = true }, ...event })
+    return result
+  }
+  assert.ok(prevented('gesturestart'))
+  assert.ok(prevented('gesturechange'))
+  assert.ok(prevented('touchmove', { touches: [1, 2] }))
+  assert.ok(!prevented('touchmove', { touches: [1] }))
+  const target = name => ({ closest: selector => selector.split(', ').includes(name) ? {} : null })
+  assert.ok(prevented('touchend', { target: target('canvas') }))
+  assert.ok(prevented('touchend', { target: target('[data-action="fire"]') }))
+  assert.ok(!prevented('touchend', { cancelable: false, target: target('canvas') }))
+  for (const name of ['section button', '[data-action="Backslash"]', '[data-action="PageUp"]'])
+    assert.ok(!prevented('touchend', { target: target(name) }))
+})

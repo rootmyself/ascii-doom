@@ -28,6 +28,7 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
 }
 
 #pad, .touch footer, .touch header { display: none; }
+.touch { touch-action: none; }
 .touch body {
   box-sizing: border-box;
   --gap: clamp(4px, 1.5vmin, 12px);
