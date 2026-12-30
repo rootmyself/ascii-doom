@@ -8,6 +8,24 @@ export function checkTouchLayout() {
   if (weapons.left < canvas.right && weapons.right > canvas.left &&
       weapons.top < canvas.bottom && weapons.bottom > canvas.bottom - canvas.height * 32 / 200)
     throw Error('Weapon panel covers status bar')
+  const turn = document.querySelector('[data-action="turnStick"]')
+  const fire = document.querySelector('[data-action="fire"]')
+  function checkTurn() {
+    const r = turn.getBoundingClientRect()
+    const f = fire.getBoundingClientRect()
+    if (r.width < 45 || r.left < 0 || r.bottom > innerHeight + 1 || r.right >= f.left ||
+        r.bottom <= f.top || !turn.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)))
+      throw Error('Turn stick unavailable beside Fire')
+    for (const control of document.querySelectorAll('#pad button, [data-action="stick"], #weapons')) {
+      const c = control.getBoundingClientRect()
+      if (r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top)
+        throw Error('Turn stick overlaps ' + control.textContent)
+    }
+    if (r.left < canvas.right && r.right > canvas.left && r.top < canvas.bottom && r.bottom > canvas.top &&
+        (r.top < canvas.top + canvas.height / 20 || r.bottom > canvas.bottom - canvas.height * 32 / 200))
+      throw Error('Turn stick covers messages or status bar')
+  }
+  checkTurn()
   const buttons = [...document.querySelectorAll('#pad button')].filter(b => b.offsetWidth)
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
   for (const button of buttons) {

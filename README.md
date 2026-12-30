@@ -30,7 +30,7 @@ Current limitations: **There is no audio (sound effects or music).**
 Controls appear on coarse-pointer devices or after the first touch. In portrait they sit below the game. In landscape they overlay the sides of the screen.
 
 - Drag the left stick to move and strafe, or to navigate menus. Use Menu, Enter, Y and N to respond to prompts.
-- Drag horizontally on the right to turn. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
+- Hold the Turn stick left or right to keep turning, or drag horizontally on the right side of the screen. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
 - Tap Weapon to choose 1–7, Map to toggle the map, or Run to toggle running. Run starts off and resets when controls are released on interruptions, menu changes or closing the weapon panel.
 - Use Color and Grid −/+ to change the display. Open WAD loads another IWAD.
 
