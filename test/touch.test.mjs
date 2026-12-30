@@ -40,7 +40,7 @@ test('menu stick uses arrows and preserves keyboard ownership', () => {
   assert.deepEqual(keys, [[true,174],[true,172],[false,172],[false,174]])
 })
 
-test('touch lifecycle resets run, fire and weapon panel and retries fullscreen', async t => {
+async function setupTouch(t) {
   const { touch } = await import('../web/touch.ts')
   const { input, keys, mouse } = setup()
   const events = {}, classes = new Set(), elements = {}, shortcuts = []
@@ -65,13 +65,63 @@ test('touch lifecycle resets run, fire and weapon panel and retries fullscreen',
   const ui = touch(input, code => shortcuts.push(code))
   function down(pointerId, action) {
     const target = {
-      closest: selector => selector === 'main' || (selector === '[data-action]' && action ? { dataset: { action } } : null),
+      closest: selector => (selector === 'main' && !action) || (selector === '[data-action]' && action ? { dataset: { action } } : null),
       setPointerCapture() {},
     }
-    events.pointerdown({ pointerId, target, pointerType: 'touch', clientX: 300, preventDefault() {} })
+    events.pointerdown({ pointerId, target, pointerType: 'touch', clientX: 300, clientY: 30, preventDefault() {} })
   }
   ui.sync(true, false)
+  return { ui, down, events, elements, keys, mouse, shortcuts, input, pad, root, touch }
+}
+
+test('cancelled Run presses never change Shift ownership', async t => {
+  const { down, events, keys } = await setupTouch(t)
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    down(1, 'run')
+    events[type]({ pointerId: 1 })
+    events.pointerup({ pointerId: 1 })
+    assert.deepEqual(keys, [])
+  }
+  down(2, 'run')
+  assert.deepEqual(keys, [])
+  events.pointerup({ pointerId: 2 })
+  down(3, 'run')
+  events.pointercancel({ pointerId: 3 })
+  assert.deepEqual(keys, [[true,182]])
+})
+
+test('fullscreen requires uninterrupted play outside menus', async t => {
+  const { ui, down, events, shortcuts } = await setupTouch(t)
+  for (const [start, end] of [[true,true],[true,false],[false,true]]) {
+    ui.sync(true, start)
+    down(1)
+    ui.sync(true, end)
+    events.pointerup({ pointerId: 1 })
+  }
+  assert.deepEqual(shortcuts, [])
+})
+
+test('level clock rewind releases run, stick and fire during continuous play', async t => {
+  const { ui, down, events, keys, mouse, elements } = await setupTouch(t)
+  ui.sync(true, false, 100)
   down(1, 'run')
+  events.pointerup({ pointerId: 1 })
+  down(2, 'stick')
+  events.pointermove({ pointerId: 2, clientX: 300, clientY: 0 })
+  down(3, 'fire')
+  ui.sync(true, false, 101)
+  assert.deepEqual(keys, [[true,182],[true,173]])
+  ui.sync(true, false, 1)
+  events.pointermove({ pointerId: 2, clientX: 300, clientY: 60 })
+  assert.deepEqual(keys, [[true,182],[true,173],[false,173],[false,182]])
+  assert.deepEqual(mouse.at(-1), [0,0,0])
+  assert.equal(elements['button[data-action="run"]']['aria-pressed'], 'false')
+})
+
+test('touch lifecycle resets run, fire and weapon panel and retries fullscreen', async t => {
+  const { ui, down, events, elements, keys, mouse, shortcuts, input, root, touch } = await setupTouch(t)
+  down(1, 'run')
+  events.pointerup({ pointerId: 1 })
   down(2, 'fire')
   down(3, 'weapon')
   down(4, 'Digit7')

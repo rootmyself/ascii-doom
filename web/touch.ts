@@ -66,6 +66,8 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     stick.style.transform = `translate(${x}px,${y}px)`
   })
   let playing = false, menu = false, running = false
+  let lastLevelTime = 0
+  const runTouches = new Set<number>()
   const screenTouches = new Set<number>()
   function setRun(on: boolean) {
     running = on
@@ -75,6 +77,7 @@ export function touch(input: Input, shortcut: (code: string) => void) {
   }
   function release() {
     pointers.release()
+    runTouches.clear()
     screenTouches.clear()
     setRun(false)
     weapons.hidden = true
@@ -112,21 +115,24 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     if (!control && (!screen || e.pointerType !== 'touch')) return
     e.preventDefault()
     target.setPointerCapture(e.pointerId)
-    if (screen && playing) screenTouches.add(e.pointerId)
+    if (screen && playing && !menu) screenTouches.add(e.pointerId)
     const action = control?.dataset.action ?? (e.clientX >= innerWidth / 2 ? 'turn' : '')
     // 파일 선택과 전체 화면은 터치가 끝날 때 사용자 활성화가 생긴다.
-    if (action && action !== 'Backslash' && action !== 'PageUp')
+    if (action === 'run') runTouches.add(e.pointerId)
+    else if (action && action !== 'Backslash' && action !== 'PageUp')
       press(action, e.pointerId, e.clientX, e.clientY)
   })
   window.addEventListener('pointermove', e => pointers.move(e.pointerId, e.clientX, e.clientY, menu))
   function cancel(e: PointerEvent) {
+    runTouches.delete(e.pointerId)
     screenTouches.delete(e.pointerId)
     pointers.end(e.pointerId)
   }
   window.addEventListener('pointercancel', cancel)
   window.addEventListener('lostpointercapture', cancel)
   window.addEventListener('pointerup', e => {
-    if (screenTouches.has(e.pointerId) && !full.hidden && !document.fullscreenElement) shortcut('PageUp')
+    if (runTouches.has(e.pointerId)) setRun(!running)
+    if (playing && !menu && screenTouches.has(e.pointerId) && !full.hidden && !document.fullscreenElement) shortcut('PageUp')
     cancel(e)
   })
   pad.onclick = e => {
@@ -138,8 +144,11 @@ export function touch(input: Input, shortcut: (code: string) => void) {
   }
   return {
     release,
-    sync(active: boolean, inMenu: boolean) {
-      if (playing === active && menu === inMenu) return
+    sync(active: boolean, inMenu: boolean, levelTime = 0) {
+      // 사망 후 같은 레벨을 다시 불러오면 플레이 상태는 그대로지만 엔진 입력은 초기화된다.
+      const reloaded = levelTime < lastLevelTime
+      lastLevelTime = levelTime
+      if (!reloaded && playing === active && menu === inMenu) return
       release()
       playing = active
       menu = inMenu

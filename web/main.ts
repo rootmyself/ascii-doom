@@ -107,7 +107,7 @@ function loop(now: number) {
       }
       if (pad) {
         const s = state()
-        pad.sync(s[0] === 0 && !s[6], !!s[5])
+        pad.sync(s[0] === 0 && !s[6], !!s[5], s[4])
       }
     }
     if (count) {
