@@ -585,3 +585,25 @@ test('DPR alone updates CSS and backing sizes on the same renderer', () => {
     globalThis.devicePixelRatio = 1
   }
 })
+
+test('touch fills the largest 4:3 area even when switching modes without a resize', () => {
+  const view = { width: 844, height: 390 }
+  const { gl } = fakeWebGL2()
+  const canvas = screenCanvas(view, gl)
+  let touch = false
+  canvas.ownerDocument = { documentElement: { classList: { contains: name => touch && name === 'touch' } } }
+  const draw = renderer(canvas, 240, 75, '#fff')
+  const { frame, palette, marks } = blank()
+  draw(frame, palette, marks)
+  const desktop = [canvas.width, canvas.height]
+  touch = true
+  draw(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [520, 390])
+  touch = false
+  draw(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], desktop)
+  touch = true
+  Object.assign(view, { width: 320, height: 640 })
+  draw(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [320, 240])
+})
