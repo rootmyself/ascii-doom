@@ -110,11 +110,15 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
 }
 @media (orientation: landscape) and (max-height: 300px) {
   #pad #weapons {
-    top: auto;
-    bottom: var(--gap);
-    transform: translateX(-50%);
-    width: min(360px, 100% - 2 * var(--size) - 4 * var(--gap));
+    top: calc(50% + var(--target) / 2 + var(--gap));
+    width: 340px;
+    gap: 4px;
   }
+}
+@media (orientation: landscape) and (max-height: 300px) and (max-width: 560px) {
+  #pad #weapons { width: 316px; gap: 0; }
+  #pad .display button { padding-inline: 2px; }
+  #pad .actions button { padding-inline: 0; }
 }
 @media (orientation: portrait) {
   .touch body { grid-template-rows: auto minmax(0, 75vw) minmax(min(54dvh, 440px),1fr); }

@@ -4,10 +4,17 @@ export function checkTouchLayout() {
   const panel = document.querySelector('#weapons')
   if (panel.hidden) document.querySelector('[data-action="weapon"]').click()
   if (panel.hidden || panel.querySelectorAll('button').length !== 7) throw Error('Weapon panel unavailable')
+  const weapons = panel.getBoundingClientRect()
+  if (weapons.left < canvas.right && weapons.right > canvas.left &&
+      weapons.top < canvas.bottom && weapons.bottom > canvas.bottom - canvas.height * 32 / 200)
+    throw Error('Weapon panel covers status bar')
   const buttons = [...document.querySelectorAll('#pad button')].filter(b => b.offsetWidth)
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
   for (const button of buttons) {
     const r = button.getBoundingClientRect()
+    if (!panel.contains(button) && r.left < weapons.right && r.right > weapons.left &&
+        r.top < weapons.bottom && r.bottom > weapons.top)
+      throw Error('Weapon panel overlaps ' + button.textContent)
     if (button.matches('.movement button, .actions button') &&
         document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== button)
       throw Error('Blocked control: ' + button.textContent)
