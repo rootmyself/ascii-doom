@@ -58,7 +58,7 @@ test('original colours are first and default, and old theme indices keep their c
     assert.equal(settings(null, bad).theme, 0)
 })
 
-test('saved Korean theme names keep their colors after switching to English', () => {
+test('테마 이름을 영어로 바꿔도 한글 이름으로 저장한 색상이 유지된다', () => {
   for (const [old, name] of [['원색', 'Original'], ['녹색', 'Green'], ['호박색', 'Amber'], ['흰색', 'White']]) {
     const theme = settings(null, old).theme
     assert.equal(themes[theme][0], name)

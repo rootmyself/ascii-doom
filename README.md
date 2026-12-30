@@ -98,7 +98,7 @@ In the repository's Settings → Pages, set the deployment source to **GitHub Ac
 
 - The live demo loads `/ascii-doom/wad/freedoom1.wad` (Freedoom Phase 1) by default.
 - Local development loads `wad/doom1.wad` (shareware DOOM1.WAD) by default.
-- Select a file with Open WAD or `\` to run it from the engine's in-memory file system. The engine receives recognized Doom-family filenames unchanged. Other files use `/game.wad` so the engine can identify them by content.
+- Select a file with Open WAD or `\` to run it from the engine's in-memory file system. Recognized Doom-family WADs use their canonical lowercase filenames (for example, `DOOM2.WAD` becomes `/doom2.wad`). Other WADs use `/game.wad` so the engine can identify them by content.
 - Freedoom 0.13.0 maps E1M1–E1M9 were designed to stay within vanilla Doom limits and have been verified to work with this doomgeneric build.
 
 ## Credits and licenses
