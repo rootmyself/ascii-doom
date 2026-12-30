@@ -26,6 +26,9 @@ function atlasLayout(tileW: number, tileH: number, maxSize: number): AtlasLayout
 }
 
 const referenceGlyph = Math.min(23, 10 * 1.65)
+const compensationGain = 1.6
+const dimFloor = .25
+const maxExtraAlpha = .95
 
 // Small glyphs lose antialiased stroke coverage, so they get an extra pass of
 // the same glyph (never a larger shape) until cells reach the 10×23 px default.
@@ -34,14 +37,19 @@ export function cellCompensation(tileW: number, tileH: number) {
   return Math.max(0, Math.min(1, (referenceGlyph - glyph) / referenceGlyph))
 }
 
+// The extra pass leans on brighter scene levels so shading stays ordered.
+// Line tiles are already full ink, so they share the brightest scene weight.
+export function extraStrokeAlpha(alpha: number, compensation: number, bright: number, line: boolean) {
+  const weight = line ? 1 : dimFloor + (1 - dimFloor) * bright * bright
+  return Math.min(maxExtraAlpha, alpha * compensation * compensationGain * weight)
+}
+
 function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
   const atlas = document.createElement('canvas')
   atlas.width = layout.width
   atlas.height = layout.height
   const pen = atlas.getContext('2d')!
-  // The extra pass re-covers antialiased strokes at small sizes. Its weight
-  // leans on brighter levels so shading and dark glyphs keep their contrast.
-  const compensate = cellCompensation(tileW, tileH) * 1.6
+  const compensation = cellCompensation(tileW, tileH)
   if (!original) {
     pen.fillStyle = pageBackground
     pen.fillRect(0, 0, atlas.width, atlas.height)
@@ -83,7 +91,8 @@ function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean
     }
     const alpha = pen.globalAlpha
     text(alpha)
-    if (style !== 'letter' && compensate > 0) text(Math.min(1, alpha * compensate * (.1 + .9 * bright * bright)))
+    if (style !== 'letter' && compensation > 0)
+      text(extraStrokeAlpha(alpha, compensation, bright, style === 'line'))
     pen.restore()
   })
   return atlas

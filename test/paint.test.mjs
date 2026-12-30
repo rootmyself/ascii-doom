@@ -678,3 +678,57 @@ test('small cells add a same-shape brightness pass while letters and large cells
     assert.equal(largeTexts.length, tiles.length)
   }
 })
+
+test('phone-sized cells give mid, bright and line glyphs meaningful extra alpha', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([255, 255, 255], 4)
+  created = []
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas({ width: 1560, height: 1170 }, gl)
+  canvas.ownerDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
+  renderer(canvas, 320, 200, '#73ff91', false)(frame, palette, marks)
+  assert.deepEqual([record.uniforms.uTileW, record.uniforms.uTileH], [5, 6])
+  const strip = created[0]
+  const columns = record.uniforms.uAtlasColumns
+  const bySlot = new Map()
+  for (const call of strip.calls.filter(call => call.op === 'fillText')) {
+    const key = `${call.clip.x},${call.clip.y}`
+    if (!bySlot.has(key)) bySlot.set(key, [])
+    bySlot.get(key).push(call)
+  }
+  const extraAlpha = tile => {
+    const slot = tiles.indexOf(tile)
+    const col = slot % columns, row = (slot - col) / columns
+    const calls = bySlot.get(`${col * 5},${row * 6}`)
+    assert.equal(calls.length, 2)
+    return calls[1].globalAlpha
+  }
+  const scene = level => tiles.find(tile => tile.style === 'scene' && tile.level === level)
+  const mid = extraAlpha(scene(7))
+  const bright = extraAlpha(scene(13))
+  const line = extraAlpha(tiles.find(tile => tile.style === 'line'))
+  assert.ok(mid >= .25, `mid extra alpha ${mid}`)
+  assert.ok(bright >= .8, `bright extra alpha ${bright}`)
+  assert.ok(line >= .8, `line extra alpha ${line}`)
+  assert.ok(line >= bright - .05, `line ${line} should match bright ${bright}`)
+})
+
+test('compensated scene levels keep strict ordering at full compensation k=1', () => {
+  const extraStrokeAlpha = rendererModule.extraStrokeAlpha
+  assert.equal(typeof extraStrokeAlpha, 'function')
+  const combined = []
+  for (let level = 0; level < 14; level++) {
+    const bright = level / 13
+    const alpha = .38 + .62 * bright
+    const extra = extraStrokeAlpha(alpha, 1, bright, false)
+    assert.ok(extra > 0 && extra < 1, `extra alpha level ${level}: ${extra}`)
+    combined.push(1 - (1 - alpha) * (1 - extra))
+  }
+  for (let level = 1; level < combined.length; level++)
+    assert.ok(combined[level] > combined[level - 1], `combined alpha level ${level}`)
+  for (const level of [11, 12]) assert.ok(combined[level] < 1, `level ${level} collapsed to 1`)
+  assert.ok(combined[12] > combined[11])
+  assert.equal(combined[13], 1)
+  assert.equal(extraStrokeAlpha(1, 1, 0, true), extraStrokeAlpha(1, 1, 1, false))
+})
