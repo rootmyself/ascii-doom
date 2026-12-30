@@ -17,11 +17,11 @@ type AtlasLayout = {
 // Tiles wrap into rows so both atlas dimensions stay within MAX_TEXTURE_SIZE.
 function atlasLayout(tileW: number, tileH: number, maxSize: number): AtlasLayout {
   if (!(maxSize > 0) || tileW > maxSize || tileH > maxSize)
-    throw new Error('WebGL2 아틀라스 타일이 텍스처 최대 크기를 넘습니다.')
+    throw new Error('WebGL2 atlas tile exceeds the maximum texture size.')
   const columns = Math.min(tiles.length, Math.floor(maxSize / tileW))
   const rows = Math.ceil(tiles.length / columns)
   if (!columns || rows * tileH > maxSize)
-    throw new Error('WebGL2 아틀라스가 텍스처 최대 크기를 넘습니다.')
+    throw new Error('WebGL2 atlas exceeds the maximum texture size.')
   return { columns, rows, width: columns * tileW, height: rows * tileH }
 }
 
@@ -175,13 +175,13 @@ void main() {
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   const shader = gl.createShader(type)
-  if (!shader) throw new Error('WebGL2 셰이더를 만들지 못했습니다.')
+  if (!shader) throw new Error('Could not create a WebGL2 shader.')
   gl.shaderSource(shader, source)
   gl.compileShader(shader)
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(shader) ?? ''
     gl.deleteShader(shader)
-    throw new Error('WebGL2 셰이더 컴파일 실패 · ' + log)
+    throw new Error('WebGL2 shader compilation failed · ' + log)
   }
   return shader
 }
@@ -233,7 +233,7 @@ export function dispose(canvas: HTMLCanvasElement) {
 
 export function renderer(canvas: HTMLCanvasElement, columns: number, rows: number, hue: string, original = false) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true })
-  if (!gl) throw new Error('WebGL2를 사용할 수 없습니다. WebGL2를 지원하는 브라우저에서 실행해 주세요.')
+  if (!gl) throw new Error('WebGL2 is unavailable. Use a browser that supports WebGL2.')
   const previous = liveResources.get(canvas)
   if (previous) {
     release(previous)
@@ -247,9 +247,9 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
   try {
     const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE))
     if (!Number.isFinite(maxTextureSize) || maxTextureSize < 1)
-      throw new Error('WebGL2 텍스처 최대 크기를 확인하지 못했습니다.')
+      throw new Error('Could not determine the maximum WebGL2 texture size.')
     program = gl.createProgram() ?? undefined
-    if (!program) throw new Error('WebGL2 프로그램을 만들지 못했습니다.')
+    if (!program) throw new Error('Could not create a WebGL2 program.')
     const vertex = compile(gl, gl.VERTEX_SHADER, vertexShader)
     let fragment: WebGLShader
     try {
@@ -264,7 +264,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     gl.deleteShader(vertex)
     gl.deleteShader(fragment)
     if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-      throw new Error('WebGL2 프로그램 링크 실패 · ' + (gl.getProgramInfoLog(program) ?? ''))
+      throw new Error('WebGL2 program linking failed · ' + (gl.getProgramInfoLog(program) ?? ''))
 
     const uniforms = {
       columns: gl.getUniformLocation(program, 'uColumns'),
@@ -293,25 +293,25 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     const cellData = new Uint32Array(columns * rows * 2)
     const previousData = new Uint32Array(columns * rows * 2)
     buffer = gl.createBuffer() ?? undefined
-    if (!buffer) throw new Error('WebGL2 버퍼를 만들지 못했습니다.')
+    if (!buffer) throw new Error('Could not create a WebGL2 buffer.')
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
     gl.bufferData(gl.ARRAY_BUFFER, cellData.byteLength, gl.DYNAMIC_DRAW)
     vao = gl.createVertexArray() ?? undefined
-    if (!vao) throw new Error('WebGL2 정점 배열을 만들지 못했습니다.')
+    if (!vao) throw new Error('Could not create a WebGL2 vertex array.')
     gl.bindVertexArray(vao)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribIPointer(0, 2, gl.UNSIGNED_INT, 8, 0)
     gl.vertexAttribDivisor(0, 1)
 
     texture = gl.createTexture() ?? undefined
-    if (!texture) throw new Error('WebGL2 텍스처를 만들지 못했습니다.')
+    if (!texture) throw new Error('Could not create a WebGL2 texture.')
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, texture)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    checkGpu(gl, 'WebGL2 GPU 초기화 오류')
+    checkGpu(gl, 'WebGL2 GPU initialization failed')
 
     const compose = composer(columns, rows)
     const sampleColour = original ? colourSampler(columns, rows) : undefined
@@ -359,7 +359,7 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           gl.uniform1i(uniforms.tileW, w)
           gl.uniform1i(uniforms.tileH, h)
           gl.uniform1i(uniforms.atlasColumns, layout.columns)
-          checkGpu(gl, 'WebGL2 아틀라스 업로드 오류')
+          checkGpu(gl, 'WebGL2 atlas upload failed')
           forceUpload = true
         }
         previousBox = box

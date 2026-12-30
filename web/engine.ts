@@ -46,8 +46,8 @@ async function defaultWad() {
     return await response.arrayBuffer()
   } catch {
     throw Error(defaultWadName === 'doom1.wad'
-      ? '기본 WAD를 불러올 수 없습니다. npm run fetch-wad 실행 후 다시 시작하세요.'
-      : `기본 WAD(${defaultWadName})를 불러올 수 없습니다. 네트워크 연결을 확인하고 페이지를 새로고침하세요.`)
+      ? 'Could not load the default WAD. Run npm run fetch-wad and restart.'
+      : `Could not load the default WAD (${defaultWadName}). Check your connection and reload the page.`)
   }
 }
 
@@ -70,9 +70,9 @@ export async function start(file?: File) {
   } catch {
     attempt++
     const hint = (env?.BASE_URL ?? '/') === '/'
-      ? 'npm run build:engine 실행 후 다시 시작하세요.'
-      : '네트워크 연결을 확인하고 페이지를 새로고침하세요.'
-    throw Error('엔진을 불러올 수 없습니다. ' + hint)
+      ? 'Run npm run build:engine and restart.'
+      : 'Check your connection and reload the page.'
+    throw Error('Could not load the engine. ' + hint)
   }
   const path = wadPath(name)
   m.FS.writeFile(path, new Uint8Array(bytes))
@@ -87,6 +87,6 @@ export async function start(file?: File) {
   const status = m._ad_start(args.length, argv)
   strings.forEach(ptr => m._free(ptr))
   m._free(argv)
-  if (status) throw Error('WAD를 시작할 수 없습니다. ' + message(m))
+  if (status) throw Error('Could not start the WAD. ' + message(m))
   return m
 }

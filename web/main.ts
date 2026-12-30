@@ -78,13 +78,13 @@ function fail(text: string) {
 }
 
 function rendererFailure(error: unknown) {
-  const reason = error instanceof Error ? error.message : 'WebGL2 화면을 처리하지 못했습니다.'
-  fail(reason + ' 페이지를 새로고침해 주세요.')
+  const reason = error instanceof Error ? error.message : 'WebGL2 rendering failed.'
+  fail(reason + ' Reload the page.')
 }
 
 // 기본 동작을 막지 않아 브라우저가 자동으로 컨텍스트를 복구하지 않게 한다.
 canvas.addEventListener('webglcontextlost', () => {
-  if (!failed) fail('WebGL2 컨텍스트가 손실되었습니다. 페이지를 새로고침해 주세요.')
+  if (!failed) fail('WebGL2 context lost. Reload the page.')
 })
 
 function loop(now: number) {
@@ -95,7 +95,7 @@ function loop(now: number) {
     for (let i = 0; i < count; i++) {
       const result = m._ad_tick()
       if (result) {
-        stop((result === 1 ? '게임을 종료했습니다. ' : '엔진 오류가 발생했습니다. ') + message(m))
+        stop((result === 1 ? 'Game ended. ' : 'An engine error occurred. ') + message(m))
         return
       }
     }
@@ -112,14 +112,14 @@ function loop(now: number) {
     }
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    stop('게임 실행 오류 · ' + error)
+    stop('Game error · ' + error)
   }
 }
 
 async function load() {
   if (failed) return
   const id = ++generation
-  stop('게임을 불러오는 중…', true)
+  stop('Loading game…', true)
   try {
     const next = await start(file)
     if (id !== generation || failed) return
@@ -131,7 +131,7 @@ async function load() {
     due = clock()
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    if (id === generation && !failed) stop('불러오기 실패 · ' + (error instanceof Error ? error.message : error))
+    if (id === generation && !failed) stop('Loading failed · ' + (error instanceof Error ? error.message : error))
   }
 }
 

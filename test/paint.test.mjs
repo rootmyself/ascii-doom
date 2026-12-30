@@ -221,7 +221,7 @@ test('atlas layout wraps tiles within MAX_TEXTURE_SIZE and rejects impossible la
     const small = fakeWebGL2({ maxTextureSize })
     const smallCanvas = screenCanvas({ width: 320, height: 250 }, small.gl)
     const smallDraw = renderer(smallCanvas, 80, 25, '#fff')
-    assert.throws(() => smallDraw(frame, palette, marks), /WebGL2 아틀라스/)
+    assert.throws(() => smallDraw(frame, palette, marks), /WebGL2 atlas/)
     assert.equal(small.record.atlases.length, 0)
     assert.equal(created.length, 0)
   }
@@ -231,7 +231,7 @@ test('GPU setup and atlas upload errors throw and GPU checks are per upload', ()
   const { gl, record, live } = fakeWebGL2()
   gl.nextError = gl.OUT_OF_MEMORY
   const canvas = screenCanvas({ width: 320, height: 250 }, gl)
-  assert.throws(() => renderer(canvas, 80, 25, '#fff'), /WebGL2 GPU 초기화 오류/)
+  assert.throws(() => renderer(canvas, 80, 25, '#fff'), /WebGL2 GPU initialization failed/)
   assert.deepEqual(gl.liveCounts(), { program: 0, buffer: 0, vao: 0, texture: 0 })
   assert.equal(live.shader.size, 0)
   assert.equal(record.program, null)
@@ -245,7 +245,7 @@ test('GPU setup and atlas upload errors throw and GPU checks are per upload', ()
   const { frame, palette, marks } = blank()
   assert.equal(upload.record.getErrors.length, 1)
   upload.gl.nextError = upload.gl.OUT_OF_MEMORY
-  assert.throws(() => draw(frame, palette, marks), /WebGL2 아틀라스 업로드 오류/)
+  assert.throws(() => draw(frame, palette, marks), /WebGL2 atlas upload failed/)
   assert.equal(upload.record.atlases.length, 1)
 
   const healthy = fakeWebGL2()
@@ -310,7 +310,7 @@ test('renderer throws without WebGL2 and ignores frames after context loss', () 
   assert.throws(() => renderer(unavailable, 80, 25, '#fff'), error => {
     assert.ok(error instanceof Error)
     assert.match(error.message, /WebGL2/)
-    assert.match(error.message, /사용할 수 없습니다/)
+    assert.match(error.message, /is unavailable/)
     return true
   })
 

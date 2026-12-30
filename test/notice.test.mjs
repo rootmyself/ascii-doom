@@ -65,7 +65,7 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
     addEventListener(type, fn) { (listeners[type] ??= []).push(fn) },
     requestPointerLock() {},
   }
-  const status = { textContent: '게임을 불러오는 중…' }
+  const status = { textContent: 'Loading game…' }
   const restart = { hidden: true, blur() {} }
   const picker = { value: '', files: null, blur() {} }
   const panel = { hidden: false }
@@ -135,7 +135,7 @@ test('WebGL2 unavailable at startup shows a notice, hides restart and blocks loa
   const env = setupMain(null)
   await importMain('unavailable')
   assert.match(env.status.textContent, /WebGL2/)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
@@ -167,7 +167,7 @@ test('renderer failure on a later grid switch shows a notice and blocks a late s
   gl.failLinkOnce = true
   env.key('BracketRight')
   assert.equal(env.canvas.contextRequests, 2)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
@@ -207,8 +207,8 @@ test('webglcontextlost shows a notice, requests no restore and stays disabled', 
   let prevented = 0
   env.dispatch('webglcontextlost', { preventDefault() { prevented++ } })
   assert.equal(prevented, 0)
-  assert.match(env.status.textContent, /컨텍스트/)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /context/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
@@ -246,8 +246,8 @@ test('context loss after a scheduled game frame cancels it and blocks redraw or 
   env.dispatch('webglcontextlost', { preventDefault() { prevented++ } })
   assert.equal(prevented, 0)
   assert.equal(env.pendingFrames(), 0)
-  assert.match(env.status.textContent, /컨텍스트/)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /context/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
@@ -274,8 +274,8 @@ test('draw failure in the loop shows the terminal notice while engine errors kee
   env.runFrame(0)
   assert.equal(env.pendingFrames(), 1)
   env.runFrame(100)
-  assert.match(env.status.textContent, /아틀라스 업로드 오류/)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /atlas upload failed/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
@@ -297,8 +297,8 @@ test('draw failure in the loop shows the terminal notice while engine errors kee
   assert.equal(env2.pendingFrames(), 1)
   env2.runFrame(0)
   env2.runFrame(100)
-  assert.match(env2.status.textContent, /엔진 오류가 발생했습니다/)
-  assert.doesNotMatch(env2.status.textContent, /새로고침/)
+  assert.match(env2.status.textContent, /An engine error occurred/)
+  assert.doesNotMatch(env2.status.textContent, /Reload/)
   assert.equal(env2.restart.hidden, false)
   assert.equal(env2.pendingFrames(), 0)
 })
@@ -312,8 +312,8 @@ test('an atlas layout that cannot fit in MAX_TEXTURE_SIZE shows the same reload 
   assert.equal(env.pendingFrames(), 1)
   env.runFrame(0)
   env.runFrame(100)
-  assert.match(env.status.textContent, /아틀라스가 텍스처 최대 크기를 넘습니다/)
-  assert.match(env.status.textContent, /새로고침/)
+  assert.match(env.status.textContent, /atlas exceeds the maximum texture size/)
+  assert.match(env.status.textContent, /Reload/)
   assert.equal(env.restart.hidden, true)
   assert.equal(env.canvas.hidden, true)
   assert.equal(env.panel.hidden, false)
