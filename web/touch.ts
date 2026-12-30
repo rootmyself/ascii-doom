@@ -19,7 +19,7 @@ export function gestures(input: Input, paint: (x: number, y: number) => void) {
       steer([])
       paint(0, 0)
     } else if (point.action === 'fire') {
-      if (![...points.values()].some(p => p.action === 'fire')) input.fire(false)
+      if (![...points.values()].some(p => p.action === 'fire')) input.fire(false, 'touch')
     } else if (point.action !== 'turn') input.up(point.action, String(id))
   }
   return {
@@ -27,7 +27,7 @@ export function gestures(input: Input, paint: (x: number, y: number) => void) {
       end(id)
       if (action === 'stick' && [...points.values()].some(p => p.action === action)) return
       points.set(id, { action, x, y })
-      if (action === 'fire') input.fire(true)
+      if (action === 'fire') input.fire(true, 'touch')
       else if (action !== 'stick' && action !== 'turn') input.down(action, menu, String(id))
     },
     move(id: number, x: number, y: number, menu: boolean) {

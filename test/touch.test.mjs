@@ -146,3 +146,25 @@ test('touch lifecycle resets run, fire and weapon panel and retries fullscreen',
   touch(input, () => {})
   assert.equal(elements['button[data-action="PageUp"]'].hidden, true)
 })
+
+test('mouse and touch fire survive either release order and clear together', () => {
+  for (const touchFirst of [true, false]) {
+    const { input, pad, mouse } = setup()
+    input.fire(true)
+    pad.start(7, 'fire', 0, 0, false)
+    if (touchFirst) pad.end(7)
+    else input.fire(false)
+    input.move(1)
+    assert.deepEqual(mouse.at(-1), [1,1,0])
+    if (touchFirst) input.fire(false)
+    else pad.end(7)
+    assert.deepEqual(mouse.at(-1), [0,0,0])
+    input.fire(true)
+    pad.start(8, 'fire', 0, 0, false)
+    input.release()
+    input.move(1)
+    assert.deepEqual(mouse.at(-1), [0,1,0])
+    pad.release()
+    assert.deepEqual(mouse.at(-1), [0,0,0])
+  }
+})

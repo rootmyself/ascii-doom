@@ -45,14 +45,14 @@ export function keyboard(send: (pressed: boolean, key: number) => void) {
 export function controls(send: (pressed: boolean, key: number) => void,
                          mouse: (buttons: number, dx: number, dy: number) => void) {
   const keyboardInput = keyboard(send)
-  let buttons = 0
+  const firing = new Set<'mouse' | 'touch'>()
   let requested = false
   let captured = false
   let escapeSent = false
   let suppressUntil = 0
 
   function releaseMouse() {
-    buttons = 0
+    firing.clear()
     mouse(0, 0, 0)
   }
 
@@ -73,10 +73,11 @@ export function controls(send: (pressed: boolean, key: number) => void,
       if (code === 'Escape') suppressUntil = 0
       keyboardInput.up(code, source)
     },
-    move(dx: number) { mouse(buttons, dx, 0) },
-    fire(down: boolean) {
-      buttons = +down
-      mouse(buttons, 0, 0)
+    move(dx: number) { mouse(Number(firing.size > 0), dx, 0) },
+    fire(down: boolean, source: 'mouse' | 'touch' = 'mouse') {
+      if (down) firing.add(source)
+      else firing.delete(source)
+      mouse(Number(firing.size > 0), 0, 0)
     },
     release() {
       keyboardInput.release()
