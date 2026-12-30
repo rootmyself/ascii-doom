@@ -5,9 +5,16 @@ export function checkTouchLayout() {
   if (panel.hidden) document.querySelector('[data-action="weapon"]').click()
   if (panel.hidden || panel.querySelectorAll('button').length !== 7) throw Error('Weapon panel unavailable')
   const weapons = panel.getBoundingClientRect()
-  if (weapons.left < canvas.right && weapons.right > canvas.left &&
-      weapons.top < canvas.bottom && weapons.bottom > canvas.bottom - canvas.height * 32 / 200)
-    throw Error('Weapon panel covers status bar')
+  const body = document.body.getBoundingClientRect()
+  const style = document.defaultView.getComputedStyle(document.body)
+  const left = parseFloat(style.paddingLeft), top = parseFloat(style.paddingTop)
+  const width = body.width - left - parseFloat(style.paddingRight)
+  const height = body.height - top - parseFloat(style.paddingBottom)
+  const expected = Math.min(width, height * 4 / 3)
+  if (Math.abs(canvas.left + canvas.width / 2 - body.left - left - width / 2) > 1 ||
+      Math.abs(canvas.top + canvas.height / 2 - body.top - top - height / 2) > 1 ||
+      Math.abs(canvas.width - expected) > 2 || Math.abs(canvas.height - expected * .75) > 2)
+    throw Error('Canvas does not fill the centered safe area')
   const turn = document.querySelector('[data-action="turnStick"]')
   const fire = document.querySelector('[data-action="fire"]')
   function checkTurn() {
@@ -21,9 +28,6 @@ export function checkTouchLayout() {
       if (r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top)
         throw Error('Turn stick overlaps ' + control.textContent)
     }
-    if (r.left < canvas.right && r.right > canvas.left && r.top < canvas.bottom && r.bottom > canvas.top &&
-        (r.top < canvas.top + canvas.height / 20 || r.bottom > canvas.bottom - canvas.height * 32 / 200))
-      throw Error('Turn stick covers messages or status bar')
   }
   checkTurn()
   const label = turn.querySelector('span')
@@ -55,6 +59,17 @@ export function checkTouchLayout() {
   if (!label?.offsetWidth || label.textContent !== 'Turn') throw Error('Missing visible Turn label')
   const buttons = [...document.querySelectorAll('#pad button')].filter(b => b.offsetWidth)
   if (!buttons.length || !canvas.width) throw Error('Touch controls and game must be visible')
+  const controls = [...buttons, turn, document.querySelector('[data-action="stick"]')]
+  for (const [i, control] of controls.entries()) {
+    const r = control.getBoundingClientRect()
+    if (r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1)
+      throw Error('Control outside viewport: ' + control.dataset.action)
+    for (const other of controls.slice(i + 1)) {
+      const c = other.getBoundingClientRect()
+      if (r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top)
+        throw Error('Overlapping controls: ' + control.dataset.action + ' / ' + other.dataset.action)
+    }
+  }
   for (const button of buttons) {
     const r = button.getBoundingClientRect()
     if (!panel.contains(button) && r.left < weapons.right && r.right > weapons.left &&
@@ -69,9 +84,14 @@ export function checkTouchLayout() {
     if (r.width < 44 || r.height < 44 || r.left < 0 || r.top < 0 ||
         r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || button.scrollWidth > button.clientWidth + 1)
       throw Error('Clipped or undersized target: ' + button.textContent)
-    if (r.right > canvas.left && r.left < canvas.left + canvas.width / 2 &&
-        r.top < canvas.top + canvas.height / 20 && r.bottom > canvas.top)
-      throw Error('Game message covered by ' + button.textContent)
+  }
+  // 조작 버튼이 없는 오른쪽 화면은 드래그를 직접 받을 수 있어야 한다.
+  for (const fraction of [.51, .75, .95]) {
+    const x = canvas.left + canvas.width * fraction
+    const y = canvas.top + canvas.height * .35
+    const target = document.elementFromPoint(x, y)
+    if (target !== document.querySelector('canvas') && !target?.closest('[data-action]'))
+      throw Error('Drag area blocked')
   }
   return [innerWidth, innerHeight, buttons.length]
 }

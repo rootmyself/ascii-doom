@@ -216,7 +216,7 @@ test('drag turn starts at the canvas center and remains available in the outer t
   const { down, events, mouse } = await setupTouch(t)
   globalThis.innerWidth = 844
   for (const x of [372, 373, 400, 700]) {
-    down(1, x === 700 ? 'turn' : undefined, x)
+    down(1, undefined, x)
     events.pointermove({ pointerId: 1, clientX: x + 9, clientY: 30 })
     events.pointerup({ pointerId: 1 })
   }
