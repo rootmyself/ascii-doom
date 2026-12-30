@@ -44,6 +44,29 @@ export function extraStrokeAlpha(alpha: number, compensation: number, bright: nu
   return Math.min(maxExtraAlpha, alpha * compensation * compensationGain * weight)
 }
 
+const originalGammaGain = 1.5
+
+// lift() in ascii.ts already raises non-black palette peaks to ~158/255, but
+// dense cells still look dim because tiny glyphs lose stroke coverage. Lift the
+// peak value further on dense cells, keeping every channel ratio intact.
+export function originalGamma(compensation: number) {
+  return 1 + Math.max(0, Math.min(1, compensation)) * originalGammaGain
+}
+
+// Maps already-rounded (peak << 8) | channel to the boosted byte value without
+// a second 16-step quantise, so base hues and all peak levels stay distinct.
+// Rebuilt only when the cell gamma changes, so each frame is a table lookup.
+export function originalBoostTable(gamma: number) {
+  const table = new Uint8Array(256 * 256)
+  for (let peak = 1; peak < 256; peak++) {
+    const scale = (peak / 255) ** (1 / gamma - 1)
+    const row = peak << 8
+    for (let channel = 0; channel <= peak; channel++)
+      table[row + channel] = Math.min(255, Math.round(channel * scale))
+  }
+  return table
+}
+
 function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
   const atlas = document.createElement('canvas')
   atlas.width = layout.width
@@ -343,6 +366,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
     const compose = composer(columns, rows)
     const sampleColour = original ? colourSampler(columns, rows) : undefined
     let w = 1, h = 1
+    let boostGamma = 1
+    let boostTable: Uint8Array | undefined
     let previousBox: DOMRect | undefined
     let previousTouch = false
     let previousDpr = 0
@@ -372,6 +397,13 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
         if (!width || !height) {
           previousBox = undefined
           return
+        }
+        if (original) {
+          const gamma = originalGamma(cellCompensation(w, h))
+          if (gamma !== boostGamma) {
+            boostGamma = gamma
+            boostTable = gamma > 1 ? originalBoostTable(gamma) : undefined
+          }
         }
         if (!previousBox || width !== canvas.width || height !== canvas.height) {
           canvas.width = width
@@ -404,7 +436,13 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
         let colour = 0
         if (rgb && tile && isLetterTile[tile] !== 1) {
           const at = i * 3
-          colour = (quantised[rgb[at]] << 16) | (quantised[rgb[at + 1]] << 8) | quantised[rgb[at + 2]]
+          const r = quantised[rgb[at]], g = quantised[rgb[at + 1]], b = quantised[rgb[at + 2]]
+          if (boostTable) {
+            const row = Math.max(r, g, b) << 8
+            colour = (boostTable[row + r] << 16) | (boostTable[row + g] << 8) | boostTable[row + b]
+          } else {
+            colour = (r << 16) | (g << 8) | b
+          }
         }
         const at = i * 2
         cellData[at] = tile

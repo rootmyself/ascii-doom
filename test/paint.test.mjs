@@ -328,7 +328,7 @@ test('renderer throws without WebGL2 and ignores frames after context loss', () 
 test('original colours follow lift and quantise per cell and letter cells skip tint', () => {
   created = []
   const { gl, record } = fakeWebGL2()
-  const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+  const canvas = screenCanvas({ width: 800, height: 575 }, gl)
   const draw = renderer(canvas, 80, 25, '#f3f3f3', true)
   const { frame, palette, marks } = blank()
   palette.set([255, 0, 0], 4)
@@ -731,4 +731,87 @@ test('compensated scene levels keep strict ordering at full compensation k=1', (
   assert.ok(combined[12] > combined[11])
   assert.equal(combined[13], 1)
   assert.equal(extraStrokeAlpha(1, 1, 0, true), extraStrokeAlpha(1, 1, 1, false))
+})
+
+test('original boost table stays bounded and preserves hue, black and shading order', () => {
+  const { originalGamma, originalBoostTable, cellCompensation } = rendererModule
+  assert.equal(typeof originalBoostTable, 'function')
+  assert.equal(originalGamma(0), 1)
+  assert.ok(originalGamma(cellCompensation(4, 10)) > originalGamma(cellCompensation(7, 8)))
+  assert.ok(originalGamma(cellCompensation(7, 8)) > 1)
+  const gamma = originalGamma(cellCompensation(5, 6))
+  assert.ok(gamma > 1.5 && gamma <= 2.1, `gamma ${gamma}`)
+  const table = originalBoostTable(gamma)
+  const lookup = (r, g, b) => {
+    const row = Math.max(r, g, b) << 8
+    return [table[row + r], table[row + g], table[row + b]]
+  }
+  assert.deepEqual(lookup(0, 0, 0), [0, 0, 0])
+  const [r, g, b] = lookup(160, 80, 48)
+  assert.ok(r >= 192 && r <= 224, `dark-mid peak ${r}`)
+  assert.ok(Math.abs(g / r - .5) < .02)
+  assert.ok(Math.abs(b / r - .3) < .02)
+  assert.ok(r < 255 && g < 255 && b < 255)
+  const greys = [64, 128, 192, 240, 255].map(v => lookup(v, v, v)[0])
+  for (let i = 1; i < greys.length; i++) assert.ok(greys[i] > greys[i - 1], `grey order ${i}`)
+  assert.equal(greys[4], 255)
+  const levels = [...Array.from({ length: 16 }, (_, i) => i * 16), 255]
+  const peaks = levels.map(v => lookup(v, v, v)[0])
+  for (let i = 1; i < peaks.length; i++) assert.ok(peaks[i] > peaks[i - 1], `peak level ${levels[i]}`)
+  assert.equal(new Set(peaks).size, levels.length)
+})
+
+test('uploaded Original data boosts only small cells; mono and large cells stay raw', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([160, 80, 40], 4)
+  const touchDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
+
+  created = []
+  const small = fakeWebGL2()
+  const smallCanvas = screenCanvas({ width: 1560, height: 1170 }, small.gl)
+  smallCanvas.ownerDocument = touchDocument
+  renderer(smallCanvas, 320, 200, '#f3f3f3', true)(frame, palette, marks)
+  assert.deepEqual([small.record.uniforms.uTileW, small.record.uniforms.uTileH], [5, 6])
+  const boosted = small.record.uploads.at(-1)
+  assert.ok(boosted[0] > 0 && boosted[0] < letterStart)
+  assert.equal(boosted[1], 0xc9643c)
+
+  const mono = fakeWebGL2()
+  const monoCanvas = screenCanvas({ width: 1560, height: 1170 }, mono.gl)
+  monoCanvas.ownerDocument = touchDocument
+  renderer(monoCanvas, 320, 200, '#73ff91', false)(frame, palette, marks)
+  assert.equal(mono.record.uniforms.uOriginal, 0)
+  const monoCells = mono.record.uploads.at(-1)
+  for (let i = 0; i < 320 * 200; i++) assert.equal(monoCells[i * 2 + 1], 0)
+
+  const large = fakeWebGL2()
+  const largeCanvas = screenCanvas({ width: 800, height: 575 }, large.gl)
+  renderer(largeCanvas, 80, 25, '#f3f3f3', true)(frame, palette, marks)
+  assert.deepEqual([large.record.uniforms.uTileW, large.record.uniforms.uTileH], [10, 23])
+  assert.equal(large.record.uploads.at(-1)[1], 0xa05030)
+
+  const view = { width: 1560, height: 1170 }
+  let touch = true
+  const resize = fakeWebGL2()
+  const resizeCanvas = screenCanvas(view, resize.gl)
+  resizeCanvas.ownerDocument = { documentElement: { classList: { contains: name => touch && name === 'touch' } } }
+  const draw = renderer(resizeCanvas, 320, 200, '#f3f3f3', true)
+  draw(frame, palette, marks)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xc9643c)
+  touch = false
+  Object.assign(view, { width: 6400, height: 4800 })
+  draw(frame, palette, marks)
+  assert.deepEqual([resize.record.uniforms.uTileW, resize.record.uniforms.uTileH], [20, 24])
+  assert.equal(resize.record.uploads.at(-1)[1], 0xa05030)
+  touch = true
+  Object.assign(view, { width: 1560, height: 1170 })
+  draw(frame, palette, marks)
+  assert.equal(resize.record.uploads.at(-1)[1], 0xc9643c)
+
+  const gridChange = fakeWebGL2()
+  const gridCanvas = screenCanvas({ width: 1560, height: 1170 }, gridChange.gl)
+  gridCanvas.ownerDocument = touchDocument
+  renderer(gridCanvas, 80, 25, '#f3f3f3', true)(frame, palette, marks)
+  assert.equal(gridChange.record.uploads.at(-1)[1], 0xa05030)
 })
