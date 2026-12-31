@@ -47,7 +47,8 @@ function renderPeak(eng, blocks = 8, frames = 1024) {
 }
 
 test('menu key produces non-silent stereo PCM from the built engine', async () => {
-  const eng = await launchEngine(['-iwad', '/doom1.wad'])
+  // -nomusic isolates SFX; music playback is covered by music.test.mjs.
+  const eng = await launchEngine(['-iwad', '/doom1.wad', '-nomusic'])
   eng.tickExpectOk(5)
   assert.equal(renderPeak(eng, 2), 0, 'title is silent before any sound')
   eng.tap(KEY_ESCAPE)
@@ -56,7 +57,7 @@ test('menu key produces non-silent stereo PCM from the built engine', async () =
 })
 
 async function pstopPeak(leftPresses) {
-  const eng = await launchEngine(['-iwad', '/doom1.wad'])
+  const eng = await launchEngine(['-iwad', '/doom1.wad', '-nomusic'])
   eng.tickExpectOk(5)
   eng.tap(KEY_F4)
   for (let i = 0; i < leftPresses; i++) eng.tap(KEY_LEFTARROW)
@@ -77,7 +78,7 @@ test('in-game SFX volume setting changes PCM level and can silence it', async ()
 
 test('malformed DMX sound lumps are rejected safely', async () => {
   const valid = dmx(3, 11025, 8, Buffer.alloc(8, 255))
-  const good = await launchEngine(['-iwad', '/doom1.wad'], {
+  const good = await launchEngine(['-iwad', '/doom1.wad', '-nomusic'], {
     wad: replaceLump(wadBytes, 'DSSWTCHN', valid),
   })
   good.tickExpectOk(5)
@@ -99,7 +100,7 @@ test('malformed DMX sound lumps are rejected safely', async () => {
   ]
 
   for (const [name, lump] of cases) {
-    const eng = await launchEngine(['-iwad', '/doom1.wad'], {
+    const eng = await launchEngine(['-iwad', '/doom1.wad', '-nomusic'], {
       wad: replaceLump(wadBytes, 'DSSWTCHN', lump),
     })
     eng.tickExpectOk(5)
