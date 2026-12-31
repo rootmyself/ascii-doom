@@ -3,6 +3,7 @@ import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
+import { attach, install, pump, suspend } from './audio.ts'
 
 const canvas = document.querySelector('canvas')!
 const panel = document.querySelector('section')!
@@ -71,6 +72,7 @@ function stop(text: string, loading = false) {
   pad?.sync(false, false)
   release()
   if (document.pointerLockElement) exitLock()
+  attach(undefined)
   engine = undefined
   canvas.hidden = true
   panel.hidden = false
@@ -123,6 +125,7 @@ function loop(now: number) {
       }
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
+    pump()
     frame = requestAnimationFrame(loop)
   } catch (error) {
     stop('Game error · ' + error)
@@ -137,6 +140,7 @@ async function load() {
     const next = await start(file)
     if (id !== generation || failed) return
     engine = next
+    attach(next)
     panel.hidden = true
     canvas.hidden = false
     picker.blur()
@@ -160,7 +164,8 @@ document.onvisibilitychange = () => {
   cancelAnimationFrame(frame)
   release()
   due = clock()
-  if (!document.hidden && engine) frame = requestAnimationFrame(loop)
+  if (document.hidden) suspend()
+  else if (engine) frame = requestAnimationFrame(loop)
 }
 window.onbeforeunload = event => {
   if (playing()) {
@@ -247,4 +252,5 @@ document.onmousedown = document.onmouseup = (event: MouseEvent) => {
 }
 
 configure()
+install()
 void load()

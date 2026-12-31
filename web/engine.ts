@@ -14,6 +14,8 @@ export interface Engine {
   _ad_palette(): number
   _ad_key(down: number, key: number): number
   _ad_mouse(buttons: number, dx: number, dy: number): void
+  _ad_audio_render(frames: number): number
+  _ad_audio_reset(): void
 }
 
 export function message(m: Engine) {
