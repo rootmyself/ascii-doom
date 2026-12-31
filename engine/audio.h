@@ -11,8 +11,8 @@
 
 // Music hook: add music samples into the already mixed SFX buffer after SFX
 // mixing. out holds frames interleaved stereo int16 samples at AD_AUDIO_RATE;
-// the implementation must saturate its additions. The stub in engine/music.c
-// does nothing, and slice 2 replaces it with the OPL FM player.
+// the implementation must saturate its additions. engine/music.c implements
+// this with the OPL FM player.
 void AD_MusicMix(int16_t *out, int frames);
 void AD_MusicReset(void);
 

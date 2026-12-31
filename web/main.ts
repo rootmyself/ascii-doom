@@ -3,7 +3,7 @@ import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
-import { attach, install, muted, setMuted, pump, suspend } from './audio.ts'
+import { attach, install, muted, setMuted, pump, suspend, resume, disableAudio } from './audio.ts'
 
 const canvas = document.querySelector('canvas')!
 const panel = document.querySelector('section')!
@@ -125,7 +125,11 @@ function loop(now: number) {
       }
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
-    pump()
+    try {
+      pump()
+    } catch (error) {
+      disableAudio(error)
+    }
     frame = requestAnimationFrame(loop)
   } catch (error) {
     stop('Game error · ' + error)
@@ -165,7 +169,10 @@ document.onvisibilitychange = () => {
   release()
   due = clock()
   if (document.hidden) suspend()
-  else if (engine) frame = requestAnimationFrame(loop)
+  else {
+    resume()
+    if (engine) frame = requestAnimationFrame(loop)
+  }
 }
 window.onbeforeunload = event => {
   if (playing()) {

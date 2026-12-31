@@ -34,7 +34,7 @@ void AD_MixerReset(ad_mixer_t *m);
 // Stops one voice (invalid channels are ignored).
 void AD_MixerStop(ad_mixer_t *m, int channel);
 
-// Sets volume (0..127) and stereo separation (0 = right, 254 = left).
+// Sets volume (0..127) and stereo separation (0 = left, 254 = right).
 void AD_MixerSetParams(ad_mixer_t *m, int channel, int vol, int sep);
 
 // Stops the channel and starts the given unsigned 8-bit mono samples.

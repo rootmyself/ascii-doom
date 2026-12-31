@@ -22,6 +22,8 @@ let master: GainNode | undefined
 let current: Engine | undefined
 let nextTime = 0
 let primed = false
+let unlocked = false
+let failed = false
 let installed = false
 const sources = new Set<AudioBufferSourceNode>()
 
@@ -109,9 +111,12 @@ export function unlock() {
   if (!ctx) return
   if (master) master.gain.value = mutedState ? 0 : 1
   const wasRunning = ctx.state === 'running'
-  if (!wasRunning) {
-    // Drop sounds started while audio was suspended instead of replaying them.
+  if (!unlocked || !wasRunning) {
+    // Drop sounds started before unlock or while suspended instead of replaying them.
     resetOutput()
+  }
+  unlocked = true
+  if (!wasRunning) {
     try {
       const result = ctx.resume()
       if (result) void result.catch(() => {})
@@ -121,6 +126,19 @@ export function unlock() {
     primed = true
     prime(ctx)
   }
+}
+
+// Resume after the tab becomes visible again if audio was already unlocked.
+export function resume() {
+  const ctx = context
+  if (!ctx || !unlocked || mutedState) return
+  if (master) master.gain.value = 1
+  if (ctx.state === 'running') return
+  resetOutput()
+  try {
+    const result = ctx.resume()
+    if (result) void result.catch(() => {})
+  } catch { /* the next gesture resumes or unlocks again */ }
 }
 
 export function install() {
@@ -139,6 +157,7 @@ export function attach(engine: Engine | undefined) {
   if (current === engine) return
   resetOutput()
   current = engine
+  failed = false
 }
 
 // Silence and suspend when the tab is hidden; the next gesture unlocks again.
@@ -151,7 +170,24 @@ export function suspend() {
   } catch { /* nothing to suspend */ }
 }
 
+export function disableAudio(error: unknown) {
+  if (failed) return
+  failed = true
+  console.error('Audio output disabled:', error)
+  stopSources()
+  resetVoices()
+}
+
 export function pump() {
+  if (failed) return
+  try {
+    render()
+  } catch (error) {
+    disableAudio(error)
+  }
+}
+
+function render() {
   const engine = current
   const ctx = context
   if (!engine || !ctx || !master || mutedState) return
