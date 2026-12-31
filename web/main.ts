@@ -41,7 +41,7 @@ function maxGrid() {
   return document.documentElement.classList.contains('touch') ? 2 : grids.length - 1
 }
 
-function configure() {
+function configure(saveMode = false) {
   const [columns, rows] = grids[Math.min(prefs.grid, maxGrid())]
   const [name, hue] = themes[prefs.theme]
   const pixel = prefs.mode === 'pixel'
@@ -66,7 +66,7 @@ function configure() {
   document.documentElement.style.setProperty('--ink', pixel ? '#f3f3f3' : hue)
   document.querySelector('output')!.textContent = pixel ? 'Original 320×200' : `ASCII ${columns}×${rows}  ${name}`
   try {
-    localStorage.setItem('mode', prefs.mode)
+    if (saveMode) localStorage.setItem('mode', prefs.mode)
     localStorage.setItem('grid', String(prefs.grid))
     localStorage.setItem('theme', name)
   } catch { /* 현재 세션에만 적용한다. */ }
@@ -206,13 +206,14 @@ function shortcut(code: string) {
     }
     case 'Backquote': prefs.theme = (prefs.theme + 1) % themes.length; break
   }
-  configure()
+  configure(code === 'PageDown')
 }
 
 window.onkeydown = event => {
   if (event.metaKey || event.target === picker || event.target === restart) return
   if ((event.target as HTMLElement)?.tagName === 'BUTTON' && ['Space','Enter'].includes(event.code)) return
   const code = event.code
+  if (code === 'PageDown' && (event.ctrlKey || event.altKey || event.shiftKey)) return
   const menu = !!state()[5]
   if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp','PageDown'].includes(code)) {
     event.preventDefault()
@@ -229,6 +230,15 @@ document.onpointerup = event => {
   // 클릭이 생략된 경우에도 같은 ID로 시작한 다음 입력은 지우지 않는다.
   const pending = canvasPointers.get(event.pointerId)
   if (!pending) return
+  // 움직이는 행이 눌렀던 글자를 교체하면 브라우저가 click을 생략한다.
+  if (pending.pointerType === 'mouse' && pending.button === 0 &&
+      (pending.target as Node | null)?.isConnected === false &&
+      screen.contains(event.target as Node) &&
+      Math.hypot(event.clientX - pending.clientX, event.clientY - pending.clientY) <= 4) {
+    canvasPointers.delete(event.pointerId)
+    lockForClick()
+    return
+  }
   setTimeout(() => {
     if (canvasPointers.get(event.pointerId) === pending) canvasPointers.delete(event.pointerId)
   }, 500)
@@ -248,6 +258,9 @@ screen.onclick = event => {
   }
   if (down) canvasPointers.delete(down.pointerId)
   if (touch ?? ((down ?? pendingTouch)?.pointerType === 'touch')) return
+  lockForClick()
+}
+function lockForClick() {
   const selection = window.getSelection?.()
   if (selection && !selection.isCollapsed && pre.contains(selection.anchorNode)) return
   if (playing() && !state()[5] && !document.pointerLockElement)

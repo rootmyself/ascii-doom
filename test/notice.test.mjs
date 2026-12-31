@@ -385,3 +385,57 @@ test('a stale successful load cannot replace a newer game after switching mode',
   assert.equal(env.elements.canvas.hidden, false)
   assert.equal(env.elements.pre.hidden, true)
 })
+
+test('modified PageDown leaves browser shortcuts and display mode alone', async () => {
+  const env = setupMain()
+  await importMain('modified-page-down')
+  for (const modifier of ['ctrlKey','altKey','shiftKey','metaKey']) {
+    let prevented = false
+    window.onkeydown({ code: 'PageDown', [modifier]: true, preventDefault() { prevented = true } })
+    assert.equal(prevented, false, modifier)
+    assert.match(env.output.textContent, /^ASCII/)
+  }
+  env.key('PageDown')
+  assert.equal(env.output.textContent, 'Original 320×200')
+})
+
+test('failed pixel startup keeps stored pixel preference through ASCII adjustments', async t => {
+  const env = setupMain()
+  const saved = new Map([['mode','pixel']])
+  globalThis.localStorage = { getItem: k => saved.get(k), setItem: (k,v) => saved.set(k,v) }
+  t.after(() => { delete globalThis.localStorage })
+  env.elements.canvas.getContext = () => null
+  await importMain('pixel-fallback')
+  assert.match(env.output.textContent, /^ASCII .*unavailable/)
+  assert.equal(saved.get('mode'), 'pixel')
+  env.key('BracketLeft')
+  env.key('Backquote')
+  assert.equal(saved.get('mode'), 'pixel')
+  assert.equal(saved.get('grid'), '2')
+  assert.equal(saved.get('theme'), 'Green')
+})
+
+test('detached ASCII mouse target still locks on release inside screen, excluding drags and selection', async () => {
+  const env = setupMain()
+  await importMain('moving-row')
+  env.resolveStart(fakeEngine())
+  await tick()
+  let locks = 0
+  env.canvas.requestPointerLock = () => { locks++ }
+  env.canvas.contains = node => node === env.canvas
+  env.elements.pre.contains = () => true
+  function press(dx, selected, target = env.canvas) {
+    const span = { isConnected: true }
+    const down = { pointerType:'mouse', pointerId:1, button:0, clientX:100, clientY:100, target:span }
+    env.dispatch('pointerdown', down)
+    span.isConnected = false
+    window.getSelection = () => ({ isCollapsed: !selected, anchorNode: {} })
+    document.onpointerup({ ...down, clientX:100 + dx, target })
+  }
+  press(30,false)
+  press(0,true)
+  press(0,false,{})
+  assert.equal(locks,0)
+  press(0,false)
+  assert.equal(locks,1)
+})
