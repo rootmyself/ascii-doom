@@ -112,7 +112,7 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     window.addEventListener('touchmove', e => { if (e.touches.length > 1) prevent(e) }, options)
     window.addEventListener('touchend', e => {
       // 이 버튼들은 click으로 동작하므로 touchend를 막으면 눌리지 않는다.
-      if (!(e.target as Element).closest('section button, [data-action="Backslash"], [data-action="PageUp"]')) prevent(e)
+      if (!(e.target as Element).closest('section button, [data-sound], [data-action="Backslash"], [data-action="PageUp"]')) prevent(e)
     }, options)
   }
   function enable() {

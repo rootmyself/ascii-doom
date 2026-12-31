@@ -3,12 +3,12 @@ import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
-import { attach, install, pump, suspend } from './audio.ts'
+import { attach, install, muted, setMuted, pump, suspend } from './audio.ts'
 
 const canvas = document.querySelector('canvas')!
 const panel = document.querySelector('section')!
 const status = document.querySelector('p')!
-const restart = document.querySelector('button')!
+const restart = document.querySelector<HTMLButtonElement>('section button')!
 const picker = document.querySelector('input')!
 let engine: Engine | undefined
 let file: File | undefined
@@ -253,4 +253,19 @@ document.onmousedown = document.onmouseup = (event: MouseEvent) => {
 
 configure()
 install()
+const soundButtons = document.querySelectorAll<HTMLButtonElement>('[data-sound]')
+function updateSound() {
+  for (const button of soundButtons) {
+    button.textContent = muted() ? 'Sound: Off' : 'Sound: On'
+    button.setAttribute('aria-pressed', String(!muted()))
+  }
+}
+for (const button of soundButtons) {
+  button.onclick = event => {
+    setMuted(!muted())
+    updateSound()
+    if (event.detail) button.blur()
+  }
+}
+updateSound()
 void load()

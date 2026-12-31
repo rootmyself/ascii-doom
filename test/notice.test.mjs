@@ -70,8 +70,12 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
   const picker = { value: '', files: null, blur() {} }
   const panel = { hidden: false }
   const output = { textContent: '' }
-  const elements = { canvas, section: panel, p: status, button: restart, input: picker, output }
+  const elements = { canvas, section: panel, p: status, 'section button': restart, input: picker, output }
+  const sound = Array.from({ length: 2 }, () => ({
+    setAttribute(name, value) { this[name] = value },
+  }))
   const document = {
+    querySelectorAll(selector) { return selector === '[data-sound]' ? sound : [] },
     hidden: false, pointerLockElement: null, fullscreenElement: null,
     documentElement: { style: { setProperty() {} } },
     querySelector(selector) { return elements[selector] },
@@ -102,7 +106,7 @@ function setupMain(gl, view = { width: 960, height: 800 }) {
     return new Promise((resolve, reject) => { pendingStarts.push({ resolve, reject }) })
   }
   return {
-    canvas, panel, status, restart, picker, output, startCalls,
+    sound, canvas, panel, status, restart, picker, output, startCalls,
     pendingFrames() { return frames.size },
     scheduledCount() { return scheduledCount },
     peekFrame() { return frames.values().next().value },
@@ -130,6 +134,27 @@ function importMain(name) {
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
+
+test('both sound buttons reflect saved mute and toggle together without restarting', async () => {
+  const env = setupMain(fakeWebGL2().gl)
+  const audio = await import(pathToFileURL(join(modules.dir, 'audio.ts')).href)
+  audio.setMuted(true)
+  await importMain('sound')
+  function check(on) {
+    assert.equal(audio.muted(), !on)
+    for (const button of env.sound) {
+      assert.equal(button.textContent, on ? 'Sound: On' : 'Sound: Off')
+      assert.equal(button['aria-pressed'], String(on))
+    }
+  }
+  check(false)
+  env.sound[0].onclick({ detail: 0 })
+  check(true)
+  env.sound[1].onclick({ detail: 0 })
+  check(false)
+  assert.equal(env.startCalls.length, 1)
+  audio.setMuted(false)
+})
 
 test('WebGL2 unavailable at startup shows a notice, hides restart and blocks load', async () => {
   const env = setupMain(null)

@@ -34,7 +34,7 @@ Controls appear on coarse-pointer devices or after the first touch. The game fil
 - Drag the left stick to move and strafe, or to navigate menus. Use Menu, Enter, Y and N to respond to prompts.
 - Hold the Turn stick left or right to keep turning, or drag horizontally on the right side of the screen. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
 - Tap Weapon to choose 1–7, Map to toggle the map, or Run to toggle running. Run starts off and resets when controls are released on interruptions, menu changes or closing the weapon panel.
-- Use Color and Grid −/+ to change the display. Open WAD loads another IWAD.
+- Use Color and Grid −/+ to change the display. Open WAD loads another IWAD. Tap Sound in Settings to mute or unmute music and effects.
 
 Touch the game screen during play to enter fullscreen, including after leaving it. The Fullscreen button also toggles it. On browsers without element fullscreen, such as iPhone Safari, the title and help stay hidden during play but browser controls may remain visible.
 
@@ -48,6 +48,7 @@ Touch the game screen during play to enter fullscreen, including after leaving i
 | Use (doors and switches) | `Space` |
 | Menu | `Esc` / `Enter` |
 | Open WAD | `\` |
+| Mute or unmute music and effects | Click Sound beside Open WAD |
 | Grid size | `[` `]` |
 | Cycle colors | `` ` `` |
 | Fullscreen | `PageUp` (press again to exit) |

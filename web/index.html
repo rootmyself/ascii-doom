@@ -11,6 +11,7 @@
     <h1>ASCII DOOM</h1>
     <output id="display"></output>
     <label>Open WAD <kbd>\</kbd><input type="file" accept=".wad" aria-label="Open WAD"></label>
+    <button data-sound aria-label="Sound" aria-pressed="true">Sound: On</button>
   </header>
   <main>
     <canvas tabindex="0" aria-label="Doom game screen"></canvas>
@@ -29,6 +30,7 @@
       <button data-action="BracketRight">Grid +</button>
       <button data-action="Backslash">Open WAD</button>
       <button data-action="PageUp">Fullscreen</button>
+      <button data-sound aria-label="Sound" aria-pressed="true">Sound: On</button>
     </div>
     <div class="menu">
       <div id="answers" hidden>
