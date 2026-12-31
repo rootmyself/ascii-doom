@@ -634,7 +634,14 @@ void S_ChangeMusic(int musicnum, int looping)
     if (!music->lumpnum)
     {
         M_snprintf(namebuf, sizeof(namebuf), "d_%s", DEH_String(music->name));
-        music->lumpnum = W_GetNumForName(namebuf);
+        // ascii-doom: a user WAD may omit music lumps; disable music for the
+        // map instead of aborting the engine with W_GetNumForName's I_Error.
+        music->lumpnum = W_CheckNumForName(namebuf);
+        if (music->lumpnum < 0)
+        {
+            music->lumpnum = 0;
+            return;
+        }
     }
 
     music->data = W_CacheLumpNum(music->lumpnum, PU_STATIC);

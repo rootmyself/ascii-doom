@@ -23,21 +23,38 @@ SOURCES=(
   w_file_stdc i_input i_video doomgeneric
 )
 
+CD_DIR="$ROOT/vendor/chocolate-doom"
+
 C_FILES=()
 for name in "${SOURCES[@]}"; do
   C_FILES+=("$SRC_DIR/$name.c")
 done
-C_FILES+=("$ROOT/engine/platform_web.c" "$ROOT/engine/audio.c" "$ROOT/engine/audio_mixer.c" "$ROOT/engine/music.c")
+C_FILES+=(
+  "$CD_DIR/i_oplmusic.c"
+  "$CD_DIR/midifile.c"
+  "$CD_DIR/mus2mid.c"
+  "$CD_DIR/opl/opl.c"
+  "$CD_DIR/opl/opl3.c"
+  "$CD_DIR/opl/opl_queue.c"
+  "$ROOT/engine/opl_sync.c"
+  "$ROOT/engine/platform_web.c"
+  "$ROOT/engine/audio.c"
+  "$ROOT/engine/audio_mixer.c"
+  "$ROOT/engine/music.c"
+)
 
 # No SDL and no preloaded WAD. FEATURE_SOUND compiles the doomgeneric sound
-# layer against the web sound/music modules in engine/. The host writes the
-# WAD into MEMFS before calling ad_start().
+# layer against the web sound/music modules in engine/. OPL music uses the
+# vendored Chocolate Doom sources with a synchronous driver (engine/opl_sync.c).
+# The host writes the WAD into MEMFS before calling ad_start().
 "$EMCC" \
   -O2 \
   -DFEATURE_SOUND \
   -DAD_PLATFORM_WEB \
   -DDOOMGENERIC_RESX=320 \
   -DDOOMGENERIC_RESY=200 \
+  -I"$CD_DIR" \
+  -I"$CD_DIR/opl" \
   -I"$SRC_DIR" \
   -sMODULARIZE=1 \
   -sEXPORT_ES6=1 \
