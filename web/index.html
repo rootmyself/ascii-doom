@@ -11,10 +11,14 @@
     <h1>ASCII DOOM</h1>
     <output id="display"></output>
     <label>Open WAD <kbd>\</kbd><input type="file" accept=".wad" aria-label="Open WAD"></label>
+    <button data-mode>Show pixels</button>
     <button data-sound aria-label="Sound" aria-pressed="true">Sound: On</button>
   </header>
   <main>
-    <canvas tabindex="0" aria-label="Doom game screen"></canvas>
+    <div id="screen" tabindex="0" aria-label="Doom game screen">
+      <pre></pre>
+      <canvas width="320" height="200" hidden></canvas>
+    </div>
     <section>
       <p role="status">Loading game…</p>
       <button hidden>Restart</button>
@@ -25,11 +29,12 @@
       <button data-action="settings" aria-label="Settings" aria-expanded="false" aria-controls="settings">☰</button>
     </div>
     <div id="settings" hidden>
-      <button data-action="Backquote">Color</button>
-      <button data-action="BracketLeft">Grid −</button>
-      <button data-action="BracketRight">Grid +</button>
+      <button data-ascii data-action="Backquote">Color</button>
+      <button data-ascii data-action="BracketLeft">Grid −</button>
+      <button data-ascii data-action="BracketRight">Grid +</button>
       <button data-action="Backslash">Open WAD</button>
       <button data-action="PageUp">Fullscreen</button>
+      <button data-mode>Show pixels</button>
       <button data-sound aria-label="Sound" aria-pressed="true">Sound: On</button>
     </div>
     <div class="menu">
@@ -63,7 +68,7 @@
   </div>
   <footer>
     <div>Move&nbsp;<b>WASD / arrows</b>　Turn&nbsp;<b>Click, then move mouse</b>　Fire&nbsp;<b>Left click / J / Ctrl</b>　Use&nbsp;<b>Space</b></div>
-    <div>Menu&nbsp;<b>Esc / Enter</b>　Grid&nbsp;<b>[ ]</b>　Color&nbsp;<b>`</b>　Fullscreen&nbsp;<b>PageUp</b>　<b>Ctrl+W</b>&nbsp;may&nbsp;close&nbsp;the&nbsp;tab</div>
+    <div>Menu&nbsp;<b>Esc / Enter</b>　Mode&nbsp;<b>PageDown</b>　Grid&nbsp;<b>[ ]</b>　Color&nbsp;<b>`</b>　Fullscreen&nbsp;<b>PageUp</b>　<b>Ctrl+W</b>&nbsp;may&nbsp;close&nbsp;the&nbsp;tab</div>
   </footer>
   <script type="module" src="/main.ts"></script>
 </body>

@@ -341,6 +341,6 @@ test('page zoom is blocked only in touch mode without cancelling click buttons',
   assert.ok(prevented('touchend', { target: target('canvas') }))
   assert.ok(prevented('touchend', { target: target('[data-action="fire"]') }))
   assert.ok(!prevented('touchend', { cancelable: false, target: target('canvas') }))
-  for (const name of ['section button', '[data-action="Backslash"]', '[data-action="PageUp"]'])
+  for (const name of ['section button', '[data-mode]', '[data-sound]', '[data-action="Backslash"]', '[data-action="PageUp"]'])
     assert.ok(!prevented('touchend', { target: target(name) }))
 })
