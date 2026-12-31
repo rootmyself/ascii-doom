@@ -1,4 +1,4 @@
-export const grids = [[80,25], [120,40], [160,50], [240,75], [320,100], [320,150], [320,200]]
+export const grids = [[80,25], [120,40], [160,50], [240,75]]
 export const originalTheme = 'Original'
 export const themes = [[originalTheme,'#f3f3f3'], ['Green','#73ff91'], ['Amber','#ffbe53'], ['White','#f3f3f3']]
 
@@ -18,8 +18,8 @@ function themeIndex(raw: string | null) {
   return Math.max(0, themes.findIndex(([name]) => name === theme))
 }
 
-export function settings(grid: string | null, theme: string | null) {
-  return { grid: index(grid, grids.length, 3), theme: themeIndex(theme) }
+export function settings(grid: string | null, theme: string | null, mode: string | null = null) {
+  return { grid: index(grid, grids.length, 3), theme: themeIndex(theme), mode: mode === 'pixel' ? 'pixel' : 'ascii' }
 }
 
 // Sound is on by default; only the explicitly stored "1" mutes it.

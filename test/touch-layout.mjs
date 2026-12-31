@@ -1,6 +1,6 @@
 // 터치 모드에서 게임 화면을 그린 뒤 브라우저에서 실행한다.
 export function checkTouchLayout() {
-  const canvas = document.querySelector('canvas').getBoundingClientRect()
+  const canvas = document.querySelector('#screen').getBoundingClientRect()
   const panel = document.querySelector('#weapons')
   checkTopBar()
   if (panel.hidden) document.querySelector('[data-action="weapon"]').click()
@@ -96,7 +96,7 @@ export function checkTouchLayout() {
     const x = canvas.left + canvas.width * fraction
     const y = canvas.top + canvas.height * .35
     const target = document.elementFromPoint(x, y)
-    if (target !== document.querySelector('canvas') && !target?.closest('[data-action]'))
+    if (target !== document.querySelector('#screen') && !target?.closest('[data-action]'))
       throw Error('Drag area blocked')
   }
   return [innerWidth, innerHeight, buttons.length]

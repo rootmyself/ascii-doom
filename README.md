@@ -1,6 +1,6 @@
 # ASCII DOOM
 
-Play Doom in your browser with terminal-style ASCII graphics. This project compiles the original Doom C engine (doomgeneric) to WebAssembly and converts its 320×200 indexed-color frames into ASCII characters.
+Play Doom in your browser with terminal-style ASCII graphics. This project compiles the original Doom C engine (doomgeneric) to WebAssembly and displays its 320×200 indexed-color frames as ASCII text or original pixels.
 
 Live demo: <https://rootmyself.github.io/ascii-doom/>
 
@@ -8,24 +8,22 @@ The live demo includes free game data from **Freedoom** (`freedoom1.wad`) as the
 
 ## Features
 
-- Runs doomgeneric's game logic and converts its rendered frames to ASCII on a WebGL2 canvas (requires a browser with WebGL2 support)
+- Starts in ASCII mode with selectable browser text on desktop. Only changed rows are replaced. Original pixel mode draws the 320×200 frame with its palette on a 2D canvas and scales it to 4:3 with nearest-neighbor sampling.
 - Four color themes: Original (Doom's original colors, the default), Green, Amber, and White
-- Seven grid sizes: 80×25, 120×40, 160×50, 240×75 (default), 320×100, 320×150, and 320×200
+- ASCII grids: 80×25, 120×40, 160×50, and 240×75 (desktop default). Old 320-column settings load as 240×75.
 - Highlights enemies and items, outlines walls, and marks colored doors and keys with R/B/Y
 - Displays the status bar, menus, and messages in their original positions on the same ASCII screen
 - Supports keyboard and mouse controls (pointer lock for turning and firing) and fullscreen mode
 - Lets you load another Doom IWAD with Open WAD (`\`)
 - Sound effects and original-style OPL FM music mixed in the engine; audio starts after a touch, click, or key press
 - Music respects the in-game music volume, pause/resume, song changes, looping, and mute
-- Saves grid, color, and mute settings in the browser's `localStorage`
+- Saves mode, grid, color, and mute settings in the browser's `localStorage` when available
 
 Current limitations: music needs the WAD's `GENMIDI` instrument lump and `D_*` music lumps. If they are missing or malformed, the game keeps running without music.
 
-## Known issues
-
-- If WebGL2 is unavailable or the WebGL2 context is lost, a message replaces the game screen. Reload the page to try again.
-
 ## Controls
+
+Use Show pixels or Show ASCII in the header or touch settings to switch modes without restarting. Grid and color controls apply only to ASCII.
 
 ### Touch
 
@@ -34,7 +32,8 @@ Controls appear on coarse-pointer devices or after the first touch. The game fil
 - Drag the left stick to move and strafe, or to navigate menus. Use Menu, Enter, Y and N to respond to prompts.
 - Hold the Turn stick left or right to keep turning, or drag horizontally on the right side of the screen. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
 - Tap Weapon to choose 1–7, Map to toggle the map, or Run to toggle running. Run starts off and resets when controls are released on interruptions, menu changes or closing the weapon panel.
-- Use Color and Grid −/+ to change the display. Open WAD loads another IWAD. Tap Sound in Settings to mute or unmute music and effects.
+- Touch caps ASCII at 160×50 and brightens small cells. Switching to touch keeps the desktop grid preference. Grid −/+ steps from the displayed size and saves a new preference only when the size changes.
+- Use Color to cycle ASCII themes. Open WAD loads another IWAD. Tap Sound in Settings to mute or unmute music and effects.
 
 Touch the game screen during play to enter fullscreen, including after leaving it. The Fullscreen button also toggles it. On browsers without element fullscreen, such as iPhone Safari, the title and help stay hidden during play but browser controls may remain visible.
 
@@ -48,7 +47,8 @@ Touch the game screen during play to enter fullscreen, including after leaving i
 | Use (doors and switches) | `Space` |
 | Menu | `Esc` / `Enter` |
 | Open WAD | `\` |
-| Mute or unmute music and effects | Click Sound beside Open WAD |
+| Mute or unmute music and effects | Click Sound in the header |
+| Switch ASCII / original pixels | `PageDown` |
 | Grid size | `[` `]` |
 | Cycle colors | `` ` `` |
 | Fullscreen | `PageUp` (press again to exit) |
@@ -59,7 +59,7 @@ Be careful with `Ctrl+W`. It can close the browser tab. In fullscreen mode, the 
 
 Requirements:
 
-- A desktop or mobile browser with WebGL2 support, such as Chrome
+- A desktop or mobile browser with Canvas 2D support for pixel mode, such as Chrome
 - Node.js 22 or later and npm
 - Emscripten 7.0.5 (`emcc` must be on your `PATH`)
 

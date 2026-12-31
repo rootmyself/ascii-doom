@@ -1,11 +1,14 @@
 import { touch } from './touch.ts'
 import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
-import { dispose, renderer } from './render.ts'
+import { pixels, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
 import { attach, install, muted, setMuted, pump, suspend, resume, disableAudio } from './audio.ts'
 
+const screen = document.querySelector<HTMLElement>('#screen')!
 const canvas = document.querySelector('canvas')!
+const pre = document.querySelector('pre')!
+const modes = document.querySelectorAll<HTMLButtonElement>('[data-mode]')
 const panel = document.querySelector('section')!
 const status = document.querySelector('p')!
 const restart = document.querySelector<HTMLButtonElement>('section button')!
@@ -16,12 +19,11 @@ let generation = 0
 let frame = 0
 let due = clock()
 let draw: ReturnType<typeof renderer>
-let failed = false
+
 const input = controls(
   (pressed, key) => engine?._ad_key(+pressed, key),
   (buttons, dx, dy) => engine?._ad_mouse(buttons, dx, dy),
 )
-const pad = document.querySelector('#pad') ? touch(input, shortcut) : undefined
 const canvasPointers = new Map<number, PointerEvent>()
 function release() {
   canvasPointers.clear()
@@ -30,22 +32,41 @@ function release() {
 }
 let prefs = settings(null, null)
 try {
-  prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'))
+  prefs = settings(localStorage.getItem('grid'), localStorage.getItem('theme'), localStorage.getItem('mode'))
 } catch { /* 저장 공간 없이도 플레이할 수 있다. */ }
 
-function configure() {
-  if (failed) return
-  const [columns, rows] = grids[prefs.grid]
+const pad = document.querySelector('#pad') ? touch(input, shortcut, configure) : undefined
+
+function maxGrid() {
+  return document.documentElement.classList.contains('touch') ? 2 : grids.length - 1
+}
+
+function configure(saveMode = false) {
+  const [columns, rows] = grids[Math.min(prefs.grid, maxGrid())]
   const [name, hue] = themes[prefs.theme]
-  try {
-    draw = renderer(canvas, columns, rows, hue, name === originalTheme)
-  } catch (error) {
-    rendererFailure(error)
-    return
+  const pixel = prefs.mode === 'pixel'
+  pre.hidden = pixel
+  canvas.hidden = !pixel
+  if (pixel) {
+    try {
+      draw = pixels(canvas)
+    } catch {
+      prefs.mode = 'ascii'
+      configure()
+      document.querySelector('output')!.textContent += ' · Canvas 2D unavailable'
+      return
+    }
+  } else draw = renderer(pre, columns, rows, hue, name === originalTheme)
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-ascii]')) button.disabled = pixel
+  for (const button of modes) {
+    const action = pixel ? 'Show ASCII' : 'Show pixels'
+    const size = pixel ? '320×200' : `${columns}×${rows}`
+    button.textContent = button.closest('#settings') ? `${size}\n${action}` : action
   }
-  document.documentElement.style.setProperty('--ink', hue)
-  document.querySelector('output')!.textContent = `${columns}×${rows}  ${name}`
+  document.documentElement.style.setProperty('--ink', pixel ? '#f3f3f3' : hue)
+  document.querySelector('output')!.textContent = pixel ? 'Original 320×200' : `ASCII ${columns}×${rows}  ${name}`
   try {
+    if (saveMode) localStorage.setItem('mode', prefs.mode)
     localStorage.setItem('grid', String(prefs.grid))
     localStorage.setItem('theme', name)
   } catch { /* 현재 세션에만 적용한다. */ }
@@ -74,29 +95,11 @@ function stop(text: string, loading = false) {
   if (document.pointerLockElement) exitLock()
   attach(undefined)
   engine = undefined
-  canvas.hidden = true
+  screen.hidden = true
   panel.hidden = false
   status.textContent = text
   restart.hidden = loading
 }
-
-function fail(text: string) {
-  failed = true
-  generation++
-  dispose(canvas)
-  stop(text)
-  restart.hidden = true
-}
-
-function rendererFailure(error: unknown) {
-  const reason = error instanceof Error ? error.message : 'WebGL2 rendering failed.'
-  fail(reason + ' Reload the page.')
-}
-
-// 기본 동작을 막지 않아 브라우저가 자동으로 컨텍스트를 복구하지 않게 한다.
-canvas.addEventListener('webglcontextlost', () => {
-  if (!failed) fail('WebGL2 context lost. Reload the page.')
-})
 
 function loop(now: number) {
   const m = engine
@@ -117,12 +120,7 @@ function loop(now: number) {
     if (count) {
       const ptr = m._ad_framebuffer(), palette = m._ad_palette(), marks = m._ad_marks()
       const heap = m.HEAPU8
-      try {
-        draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
-      } catch (error) {
-        rendererFailure(error)
-        return
-      }
+      draw(heap.subarray(ptr, ptr + 64000), heap.subarray(palette, palette + 1024), heap.subarray(marks, marks + 64000))
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
     try {
@@ -137,22 +135,21 @@ function loop(now: number) {
 }
 
 async function load() {
-  if (failed) return
   const id = ++generation
   stop('Loading game…', true)
   try {
     const next = await start(file)
-    if (id !== generation || failed) return
+    if (id !== generation) return
     engine = next
     attach(next)
     panel.hidden = true
-    canvas.hidden = false
+    screen.hidden = false
     picker.blur()
     restart.blur()
     due = clock()
     frame = requestAnimationFrame(loop)
   } catch (error) {
-    if (id === generation && !failed) stop('Loading failed · ' + (error instanceof Error ? error.message : error))
+    if (id === generation) stop('Loading failed · ' + (error instanceof Error ? error.message : error))
   }
 }
 
@@ -190,26 +187,35 @@ document.onfullscreenchange = () => {
 }
 
 function shortcut(code: string) {
+  if (prefs.mode === 'pixel' && ['BracketLeft','BracketRight','Backquote'].includes(code)) return
   switch (code) {
+    case 'PageDown': prefs.mode = prefs.mode === 'pixel' ? 'ascii' : 'pixel'; break
     case 'Backslash': picker.click(); return
     case 'PageUp':
       if (!document.documentElement.requestFullscreen) return
       void (document.fullscreenElement ? document.exitFullscreen() :
         document.documentElement.requestFullscreen()).catch(() => {})
       return
-    case 'BracketLeft': prefs.grid = Math.max(0, prefs.grid - 1); break
-    case 'BracketRight': prefs.grid = Math.min(grids.length - 1, prefs.grid + 1); break
+    case 'BracketLeft':
+    case 'BracketRight': {
+      const current = Math.min(prefs.grid, maxGrid())
+      const next = current + (code === 'BracketLeft' ? -1 : 1)
+      if (next < 0 || next > maxGrid()) return
+      prefs.grid = next
+      break
+    }
     case 'Backquote': prefs.theme = (prefs.theme + 1) % themes.length; break
   }
-  configure()
+  configure(code === 'PageDown')
 }
 
 window.onkeydown = event => {
   if (event.metaKey || event.target === picker || event.target === restart) return
   if ((event.target as HTMLElement)?.tagName === 'BUTTON' && ['Space','Enter'].includes(event.code)) return
   const code = event.code
+  if (code === 'PageDown' && (event.ctrlKey || event.altKey || event.shiftKey)) return
   const menu = !!state()[5]
-  if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp'].includes(code)) {
+  if (['BracketLeft','BracketRight','Backquote','Backslash','PageUp','PageDown'].includes(code)) {
     event.preventDefault()
     if (!event.repeat) shortcut(code)
   } else if (engine && binding(code, menu) !== undefined) {
@@ -218,17 +224,26 @@ window.onkeydown = event => {
   }
 }
 window.onkeyup = event => input.up(event.code)
-canvas.addEventListener('pointerdown', event => canvasPointers.set(event.pointerId, event))
-canvas.addEventListener('pointercancel', event => canvasPointers.delete(event.pointerId))
+screen.addEventListener('pointerdown', event => canvasPointers.set(event.pointerId, event))
+screen.addEventListener('pointercancel', event => canvasPointers.delete(event.pointerId))
 document.onpointerup = event => {
   // 클릭이 생략된 경우에도 같은 ID로 시작한 다음 입력은 지우지 않는다.
   const pending = canvasPointers.get(event.pointerId)
   if (!pending) return
+  // 움직이는 행이 눌렀던 글자를 교체하면 브라우저가 click을 생략한다.
+  if (pending.pointerType === 'mouse' && pending.button === 0 &&
+      (pending.target as Node | null)?.isConnected === false &&
+      screen.contains(event.target as Node) &&
+      Math.hypot(event.clientX - pending.clientX, event.clientY - pending.clientY) <= 4) {
+    canvasPointers.delete(event.pointerId)
+    lockForClick()
+    return
+  }
   setTimeout(() => {
     if (canvasPointers.get(event.pointerId) === pending) canvasPointers.delete(event.pointerId)
   }, 500)
 }
-canvas.onclick = event => {
+screen.onclick = event => {
   const click = event as PointerEvent & { sourceCapabilities?: { firesTouchEvents: boolean } }
   const touch = click.pointerType ? click.pointerType === 'touch' : click.sourceCapabilities?.firesTouchEvents
   const pending = [...canvasPointers.values()]
@@ -243,21 +258,30 @@ canvas.onclick = event => {
   }
   if (down) canvasPointers.delete(down.pointerId)
   if (touch ?? ((down ?? pendingTouch)?.pointerType === 'touch')) return
+  lockForClick()
+}
+function lockForClick() {
+  const selection = window.getSelection?.()
+  if (selection && !selection.isCollapsed && pre.contains(selection.anchorNode)) return
   if (playing() && !state()[5] && !document.pointerLockElement)
-    void canvas.requestPointerLock?.()?.catch(() => {})
+    void screen.requestPointerLock?.()?.catch(() => {})
 }
 document.onpointerlockchange = () => {
-  input.lockChanged(document.pointerLockElement === canvas, playing(), !!state()[5])
+  input.lockChanged(document.pointerLockElement === screen, playing(), !!state()[5])
 }
 document.onmousemove = event => {
-  if (document.pointerLockElement === canvas) input.move(event.movementX)
+  if (document.pointerLockElement === screen) input.move(event.movementX)
 }
 document.onmousedown = document.onmouseup = (event: MouseEvent) => {
-  if (document.pointerLockElement === canvas && event.button === 0) {
+  if (document.pointerLockElement === screen && event.button === 0) {
     input.fire(event.type === 'mousedown')
   }
 }
 
+for (const button of modes) button.onclick = event => {
+  shortcut('PageDown')
+  if (event.detail) button.blur()
+}
 configure()
 install()
 const soundButtons = document.querySelectorAll<HTMLButtonElement>('[data-sound]')

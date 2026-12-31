@@ -57,9 +57,9 @@ export function gestures(input: Input, paint: (action: string, x: number, y: num
   }
 }
 
-export function touch(input: Input, shortcut: (code: string) => void) {
+export function touch(input: Input, shortcut: (code: string) => void, onTouch?: () => void) {
   const root = document.documentElement
-  const canvas = document.querySelector('canvas')!
+  const canvas = document.querySelector('#screen')!
   const pad = document.querySelector<HTMLElement>('#pad')!
   const stick = pad.querySelector<HTMLElement>('[data-action="stick"] i')!
   const turnStick = pad.querySelector<HTMLElement>('[data-action="turnStick"] i')!
@@ -112,16 +112,20 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     window.addEventListener('touchmove', e => { if (e.touches.length > 1) prevent(e) }, options)
     window.addEventListener('touchend', e => {
       // 이 버튼들은 click으로 동작하므로 touchend를 막으면 눌리지 않는다.
-      if (!(e.target as Element).closest('section button, [data-sound], [data-action="Backslash"], [data-action="PageUp"]')) prevent(e)
+      if (!(e.target as Element).closest('section button, [data-mode], [data-sound], [data-action="Backslash"], [data-action="PageUp"]')) prevent(e)
     }, options)
   }
   function enable() {
     if (root.classList.contains('touch')) return
     root.classList.add('touch')
     blockZoom()
+    return true
   }
   if (matchMedia('(pointer: coarse)').matches) enable()
-  window.addEventListener('touchstart', enable, { passive: true })
+  function activate() {
+    if (enable()) onTouch?.()
+  }
+  window.addEventListener('touchstart', activate, { passive: true })
   matchMedia('(orientation: portrait)').addEventListener('change', release)
   window.addEventListener('orientationchange', release)
 
@@ -141,20 +145,23 @@ export function touch(input: Input, shortcut: (code: string) => void) {
     } else pointers.start(id, action, x, y, menu)
   }
   window.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'touch') enable()
-    if (!root.classList.contains('touch')) return
     const target = e.target as HTMLElement
+    // 첫 터치에서 격자를 다시 만들면 누른 문자 노드가 사라진다.
+    const main = target.closest('main')
+    if (e.pointerType === 'touch') activate()
+    if (!root.classList.contains('touch')) return
     const control = target.closest<HTMLElement>('[data-action]')
-    if (!settings.hidden && e.pointerType === 'touch' && target.closest('main') && !target.closest('button')) {
+    if (!settings.hidden && e.pointerType === 'touch' && main && !target.closest('button')) {
       // 설정을 닫는 터치는 회전이나 전체 화면으로 이어지지 않는다.
       e.preventDefault()
       show()
       return
     }
-    const screen = target.closest('main') && !target.closest('section')
+    const screen = main && !target.closest('section')
     if (!control && (!screen || e.pointerType !== 'touch')) return
     e.preventDefault()
-    target.setPointerCapture(e.pointerId)
+    const capture = screen ? canvas : target
+    capture.setPointerCapture(e.pointerId)
     if (screen && playing && !menu) screenTouches.add(e.pointerId)
     let action = control?.dataset.action
     if (screen) {

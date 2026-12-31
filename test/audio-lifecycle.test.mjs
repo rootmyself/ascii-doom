@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ROOT, makeTempDir } from './helpers.mjs'
-import { fakeWebGL2 } from './webgl-mock.mjs'
 
 const saved = {
   window: globalThis.window,
@@ -189,39 +188,37 @@ export function start(file) { return globalThis.__audioStart(file) }
 }
 
 function setupMain() {
-  const gl = fakeWebGL2().gl
   const listeners = {}
   const canvas = {
-    hidden: false, width: 0, height: 0, style: {},
-    parentElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 800 }) },
-    getContext(type) {
-      assert.equal(type, 'webgl2')
-      return gl
-    },
-    addEventListener(type, fn) { (listeners[type] ??= []).push(fn) },
-    requestPointerLock() {},
+    hidden: false,
+    getBoundingClientRect: () => ({ width: 960, height: 720 }),
   }
+  const pixelCanvas = {
+    getContext(type) {
+      assert.equal(type, '2d')
+      return { createImageData: () => ({ data: new Uint8Array(256000) }), putImageData() {} }
+    },
+  }
+  canvas.addEventListener = (type, fn) => { (listeners[type] ??= []).push(fn) }
+  canvas.requestPointerLock = () => {}
   const status = { textContent: 'Loading game…' }
   const restart = { hidden: true, blur() {} }
   const picker = { value: '', files: null, blur() {} }
   const panel = { hidden: false }
   const output = { textContent: '' }
-  const elements = { canvas, section: panel, p: status, 'section button': restart, input: picker, output }
+  const pre = { parentElement: canvas, style: {}, offsetWidth: 2400, replaceChildren(...rows) { this.rows = rows } }
+  const elements = { '#screen': canvas, pre, canvas: pixelCanvas, section: panel, p: status, 'section button': restart, input: picker, output }
   const sound = Array.from({ length: 2 }, () => ({
     setAttribute(name, value) { this[name] = value },
   }))
   const document = {
     querySelectorAll(selector) { return selector === '[data-sound]' ? sound : [] },
     hidden: false, pointerLockElement: null, fullscreenElement: null,
-    documentElement: { style: { setProperty() {} } },
+    documentElement: { classList: { contains: () => false }, style: { setProperty() {} } },
     querySelector(selector) { return elements[selector] },
     createElement(tag) {
-      assert.equal(tag, 'canvas')
-      const pen = {
-        fillStyle: '#000', globalAlpha: 1, font: '', textAlign: 'start', textBaseline: 'middle',
-        save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, fillRect() {}, fillText() {},
-      }
-      return { width: 0, height: 0, getContext(type) { assert.equal(type, '2d'); return pen } }
+      assert.equal(tag, 'div')
+      return {}
     },
     exitPointerLock() {},
   }
