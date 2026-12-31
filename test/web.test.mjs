@@ -36,16 +36,15 @@ test('clock keeps fractional ticks and discards excess backlog', () => {
 
 test('storage accepts only known grid indices and colour names', () => {
   for (const bad of [null, '', ' ', '-1', '7', 'NaN', '1.5', '{}'])
-    assert.deepEqual(settings(bad,bad), {grid:3,theme:0})
+    assert.deepEqual(settings(bad,bad), {grid:3,theme:0,mode:'ascii'})
   for (let i = 0; i < grids.length; i++)
-    assert.deepEqual(settings(String(i),'Original'), {grid:i,theme:0})
-  assert.deepEqual(settings('2','White'), {grid:2,theme:3})
+    assert.deepEqual(settings(String(i),'Original'), {grid:i,theme:0,mode:'ascii'})
+  assert.deepEqual(settings('2','White'), {grid:2,theme:3,mode:'ascii'})
 })
 
-test('dense grids append to the existing list without moving stored indices', () => {
-  assert.deepEqual(grids.slice(0, 5), [[80,25], [120,40], [160,50], [240,75], [320,100]])
-  assert.deepEqual(grids, [[80,25], [120,40], [160,50], [240,75], [320,100], [320,150], [320,200]])
-  assert.deepEqual(settings(null, null), {grid:3,theme:0})
+test('supported grids keep stored indices', () => {
+  assert.deepEqual(grids, [[80,25], [120,40], [160,50], [240,75]])
+  assert.deepEqual(settings(null, null), {grid:3,theme:0,mode:'ascii'})
   assert.equal(grids[settings(null, null).grid].join('x'), '240x75')
 })
 
@@ -80,4 +79,14 @@ test('web W moves and J fires in WASM E1M1', async () => {
   engine.tickExpectOk(20)
   kb.release()
   assert.ok(engine.state().bullets < bullets)
+})
+
+test('removed grid index falls back to 240x75', () => {
+  for (const raw of ['4','5','6']) assert.deepEqual(grids[settings(raw,null).grid], [240,75])
+})
+
+test('mode defaults to ASCII', () => {
+  assert.equal(settings(null,null).mode, 'ascii')
+  assert.equal(settings(null,null,'unknown').mode, 'ascii')
+  assert.equal(settings(null,null,'pixel').mode, 'pixel')
 })
