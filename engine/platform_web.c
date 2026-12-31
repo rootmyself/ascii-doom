@@ -41,6 +41,7 @@
 #include "d_loop.h"
 #include "i_video.h"
 #include "p_mobj.h"
+#include "audio.h"
 
 // Patched into vendor/doomgeneric/d_main.c for the incremental screen wipe.
 boolean D_WipeInProgress(void);
@@ -669,6 +670,33 @@ const int32_t *ad_state(void)
     state[20] = g_key_engine_state[KEY_LEFTARROW] ? 1 : 0;
     state[21] = g_key_engine_state[KEY_FIRE] ? 1 : 0;
     return state;
+}
+
+// ad_audio_render(frames): mix frames (1..AD_AUDIO_MAX_FRAMES) of interleaved
+// stereo signed 16-bit PCM at 44100 Hz into a static buffer and return its
+// pointer, or NULL before start/after quit or for an invalid frame count.
+// The buffer is overwritten on every call; copy it before the next call.
+// Re-derive the HEAP16/HEAPU8 view afterwards because memory growth detaches
+// old views. Music is mixed into the same buffer by engine/music.c.
+static int16_t g_audio_pcm[AD_AUDIO_MAX_FRAMES * AD_AUDIO_CHANNELS];
+
+EMSCRIPTEN_KEEPALIVE
+int16_t *ad_audio_render(int frames)
+{
+    if (!g_started || g_status != AD_STATUS_RUNNING)
+        return NULL;
+    if (frames <= 0 || frames > AD_AUDIO_MAX_FRAMES)
+        return NULL;
+    AD_AudioMix(g_audio_pcm, frames);
+    return g_audio_pcm;
+}
+
+// ad_audio_reset(): stop all SFX voices and discard buffered music output
+// (used when the audio context is muted/suspended or the engine is replaced).
+EMSCRIPTEN_KEEPALIVE
+void ad_audio_reset(void)
+{
+    AD_AudioReset();
 }
 
 EMSCRIPTEN_KEEPALIVE

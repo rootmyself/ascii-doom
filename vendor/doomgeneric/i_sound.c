@@ -18,7 +18,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if defined(FEATURE_SOUND) && !defined(__DJGPP__)
+// ascii-doom: the web build provides DG_sound_module/DG_music_module in
+// engine/audio.c and engine/music.c without SDL_mixer headers.
+#if defined(FEATURE_SOUND) && !defined(__DJGPP__) && !defined(AD_PLATFORM_WEB)
 #include <SDL_mixer.h>
 #endif
 
