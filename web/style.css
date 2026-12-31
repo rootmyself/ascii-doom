@@ -141,6 +141,12 @@ b { color: var(--ink); font-weight: normal; white-space: nowrap; }
 }
 @media (orientation: portrait) {
   .touch body { --size: min(32vw, 168px); }
+  .touch main canvas {
+    --free: max(0px, 100cqh - 75cqw);
+    align-self: start;
+    /* 위 여백은 1/3로 두되 가능한 만큼 메뉴 행을 확보한다. */
+    top: min(var(--free), max(var(--free) / 3, var(--gap) + var(--target)));
+  }
   #settings { justify-self: stretch; }
   #pad #settings button { padding: 0 2px; }
   #pad [data-action=stick], #pad [data-action=turnStick], #pad [data-action=fire] { align-self: center; max-height: 100%; aspect-ratio: 1; height: auto; }

@@ -12,10 +12,15 @@ export function checkTouchLayout() {
   const width = body.width - left - parseFloat(style.paddingRight)
   const height = body.height - top - parseFloat(style.paddingBottom)
   const expected = Math.min(width, height * 4 / 3)
+  const free = height - canvas.height
+  const menuBottom = document.querySelector('.menu').getBoundingClientRect().bottom - body.top - top
+  const above = matchMedia('(orientation: portrait)').matches
+    ? Math.min(free, Math.max(menuBottom, free / 3))
+    : free / 2
   if (Math.abs(canvas.left + canvas.width / 2 - body.left - left - width / 2) > 1 ||
-      Math.abs(canvas.top + canvas.height / 2 - body.top - top - height / 2) > 1 ||
+      Math.abs(canvas.top - body.top - top - above) > 1 ||
       Math.abs(canvas.width - expected) > 2 || Math.abs(canvas.height - expected * .75) > 2)
-    throw Error('Canvas does not fill the centered safe area')
+    throw Error('Unexpected canvas size or position in the safe area')
   const turn = document.querySelector('[data-action="turnStick"]')
   const fire = document.querySelector('[data-action="fire"]')
   function checkTurn() {

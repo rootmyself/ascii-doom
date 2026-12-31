@@ -27,7 +27,7 @@ Current limitations: **There is no audio (sound effects or music).**
 
 ### Touch
 
-Controls appear on coarse-pointer devices or after the first touch. The game stays centered and fills the available space at 4:3 in either orientation. Translucent controls sit along the screen edges and may overlap the game.
+Controls appear on coarse-pointer devices or after the first touch. The game fills the available space at 4:3 and stays centered in landscape. In portrait, it leaves twice as much space below as above when space allows, keeping the top menu clear where possible. Translucent controls sit along the screen edges and may overlap the game.
 
 - Drag the left stick to move and strafe, or to navigate menus. Use Menu, Enter, Y and N to respond to prompts.
 - Hold the Turn stick left or right to keep turning, or drag horizontally on the right side of the screen. Hold Fire to keep shooting and drag on Fire to aim. Use opens doors and activates switches.
