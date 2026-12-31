@@ -39,6 +39,10 @@ export const KEY_FIRE = 0xa3;
 export const KEY_LEFTARROW = 0xac;
 export const KEY_UPARROW = 0xad;
 export const KEY_DOWNARROW = 0xae;
+export const KEY_F4 = 0xbe;
+export const KEY_MENU_DOWN = 0xaf;
+
+export const AUDIO_RATE = 44100;
 
 export const GS_LEVEL = 0;
 export const GS_DEMOSCREEN = 3;
@@ -176,6 +180,17 @@ export class Engine {
     this.tickExpectOk();
     this.keyOk(false, doomkey);
     this.tickExpectOk();
+  }
+
+  audio(frames) {
+    const M = this.M;
+    const ptr = M._ad_audio_render(frames);
+    assert.ok(ptr, 'ad_audio_render returned NULL');
+    return new Int16Array(M.HEAPU8.buffer, ptr, frames * 2).slice();
+  }
+
+  audioReset() {
+    this.M._ad_audio_reset();
   }
 }
 

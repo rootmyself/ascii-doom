@@ -15,9 +15,10 @@ The live demo includes free game data from **Freedoom** (`freedoom1.wad`) as the
 - Displays the status bar, menus, and messages in their original positions on the same ASCII screen
 - Supports keyboard and mouse controls (pointer lock for turning and firing) and fullscreen mode
 - Lets you load another Doom IWAD with Open WAD (`\`)
-- Saves grid and color settings in the browser's `localStorage`
+- Sound effects mixed in the engine (music comes later); audio starts after a touch, click, or key press
+- Saves grid, color, and mute settings in the browser's `localStorage`
 
-Current limitations: **There is no audio (sound effects or music).**
+Current limitations: **There is no music yet (sound effects only; music comes later).**
 
 ## Known issues
 
