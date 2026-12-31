@@ -145,20 +145,23 @@ export function touch(input: Input, shortcut: (code: string) => void, onTouch?: 
     } else pointers.start(id, action, x, y, menu)
   }
   window.addEventListener('pointerdown', e => {
+    const target = e.target as HTMLElement
+    // 첫 터치에서 격자를 다시 만들면 누른 문자 노드가 사라진다.
+    const main = target.closest('main')
     if (e.pointerType === 'touch') activate()
     if (!root.classList.contains('touch')) return
-    const target = e.target as HTMLElement
     const control = target.closest<HTMLElement>('[data-action]')
-    if (!settings.hidden && e.pointerType === 'touch' && target.closest('main') && !target.closest('button')) {
+    if (!settings.hidden && e.pointerType === 'touch' && main && !target.closest('button')) {
       // 설정을 닫는 터치는 회전이나 전체 화면으로 이어지지 않는다.
       e.preventDefault()
       show()
       return
     }
-    const screen = target.closest('main') && !target.closest('section')
+    const screen = main && !target.closest('section')
     if (!control && (!screen || e.pointerType !== 'touch')) return
     e.preventDefault()
-    target.setPointerCapture(e.pointerId)
+    const capture = screen ? canvas : target
+    capture.setPointerCapture(e.pointerId)
     if (screen && playing && !menu) screenTouches.add(e.pointerId)
     let action = control?.dataset.action
     if (screen) {

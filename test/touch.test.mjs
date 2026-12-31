@@ -41,7 +41,7 @@ test('menu stick uses arrows and preserves keyboard ownership', () => {
   assert.deepEqual(keys, [[true,174],[true,172],[false,172],[false,174]])
 })
 
-async function setupTouch(t) {
+async function setupTouch(t, onTouch) {
   const { touch } = await import('../web/touch.ts')
   const { input, keys, mouse } = setup()
   const events = {}, classes = new Set(), elements = {}, shortcuts = []
@@ -54,7 +54,7 @@ async function setupTouch(t) {
     },
     requestFullscreen() {},
   }
-  const pad = { getBoundingClientRect: () => ({ left: 173, width: 400 }), querySelector: name => elements[name] ??= {
+  const pad = { setPointerCapture() {}, getBoundingClientRect: () => ({ left: 173, width: 400 }), querySelector: name => elements[name] ??= {
     parentElement: { clientWidth: 130, clientHeight: 130 }, offsetWidth: 52,
     style: {}, setAttribute(name, value) { this[name] = value },
   } }
@@ -65,7 +65,7 @@ async function setupTouch(t) {
   t.after(() => {
     for (const name of ['document', 'window', 'matchMedia', 'innerWidth']) delete globalThis[name]
   })
-  const ui = touch(input, code => shortcuts.push(code))
+  const ui = touch(input, code => shortcuts.push(code), onTouch)
   function down(pointerId, action, clientX = 300) {
     const target = {
       closest: selector => (selector === 'main' && !action) || (selector === '[data-action]' && action ? { dataset: { action } } : null),
@@ -343,4 +343,23 @@ test('page zoom is blocked only in touch mode without cancelling click buttons',
   assert.ok(!prevented('touchend', { cancelable: false, target: target('canvas') }))
   for (const name of ['section button', '[data-mode]', '[data-sound]', '[data-action="Backslash"]', '[data-action="PageUp"]'])
     assert.ok(!prevented('touchend', { target: target(name) }))
+})
+
+test('first screen pointerdown survives touch activation replacing its ASCII target', async t => {
+  let attached = true
+  const { events, pad, mouse, shortcuts, classes } = await setupTouch(t, () => { attached = false })
+  const captures = []
+  pad.setPointerCapture = id => captures.push(id)
+  const target = {
+    closest: selector => attached && selector === 'main' ? pad : null,
+    setPointerCapture() { assert.fail('capture must survive row replacement') },
+  }
+  events.pointerdown({ pointerId: 7, pointerType: 'touch', target, clientX: 400, clientY: 30, preventDefault() {} })
+  assert.equal(classes.has('touch'), true)
+  assert.equal(attached, false)
+  events.pointermove({ pointerId: 7, clientX: 410, clientY: 30 })
+  events.pointerup({ pointerId: 7 })
+  assert.deepEqual(mouse, [[0,10,0]])
+  assert.deepEqual(captures, [7])
+  assert.deepEqual(shortcuts, ['PageUp'])
 })
