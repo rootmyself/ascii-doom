@@ -22,6 +22,11 @@ export function settings(grid: string | null, theme: string | null) {
   return { grid: index(grid, grids.length, 3), theme: themeIndex(theme) }
 }
 
+// Sound is on by default; only the explicitly stored "1" mutes it.
+export function mutedSetting(raw: string | null) {
+  return raw === '1'
+}
+
 export function clock() {
   let last: number | undefined
   let remainder = 0

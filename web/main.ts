@@ -3,11 +3,12 @@ import { start, message, type Engine } from './engine.ts'
 import { controls, binding } from './input.ts'
 import { dispose, renderer } from './render.ts'
 import { clock, grids, themes, settings, originalTheme } from './session.ts'
+import { attach, install, muted, setMuted, pump, suspend, resume, disableAudio } from './audio.ts'
 
 const canvas = document.querySelector('canvas')!
 const panel = document.querySelector('section')!
 const status = document.querySelector('p')!
-const restart = document.querySelector('button')!
+const restart = document.querySelector<HTMLButtonElement>('section button')!
 const picker = document.querySelector('input')!
 let engine: Engine | undefined
 let file: File | undefined
@@ -71,6 +72,7 @@ function stop(text: string, loading = false) {
   pad?.sync(false, false)
   release()
   if (document.pointerLockElement) exitLock()
+  attach(undefined)
   engine = undefined
   canvas.hidden = true
   panel.hidden = false
@@ -123,6 +125,11 @@ function loop(now: number) {
       }
       if (document.pointerLockElement && (!playing() || state()[5])) exitLock()
     }
+    try {
+      pump()
+    } catch (error) {
+      disableAudio(error)
+    }
     frame = requestAnimationFrame(loop)
   } catch (error) {
     stop('Game error · ' + error)
@@ -137,6 +144,7 @@ async function load() {
     const next = await start(file)
     if (id !== generation || failed) return
     engine = next
+    attach(next)
     panel.hidden = true
     canvas.hidden = false
     picker.blur()
@@ -160,7 +168,11 @@ document.onvisibilitychange = () => {
   cancelAnimationFrame(frame)
   release()
   due = clock()
-  if (!document.hidden && engine) frame = requestAnimationFrame(loop)
+  if (document.hidden) suspend()
+  else {
+    resume()
+    if (engine) frame = requestAnimationFrame(loop)
+  }
 }
 window.onbeforeunload = event => {
   if (playing()) {
@@ -247,4 +259,20 @@ document.onmousedown = document.onmouseup = (event: MouseEvent) => {
 }
 
 configure()
+install()
+const soundButtons = document.querySelectorAll<HTMLButtonElement>('[data-sound]')
+function updateSound() {
+  for (const button of soundButtons) {
+    button.textContent = muted() ? 'Sound: Off' : 'Sound: On'
+    button.setAttribute('aria-pressed', String(!muted()))
+  }
+}
+for (const button of soundButtons) {
+  button.onclick = event => {
+    setMuted(!muted())
+    updateSound()
+    if (event.detail) button.blur()
+  }
+}
+updateSound()
 void load()
