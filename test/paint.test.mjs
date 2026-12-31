@@ -627,14 +627,16 @@ test('cell compensation scales with cell pixel size and leaves 10×23 and larger
   assert.equal(cellCompensation(5, 10), cellCompensation(5, 20))
 })
 
-test('small cells add a same-shape brightness pass while letters and large cells stay single-pass', () => {
+test('small touch cells add a same-shape brightness pass while letters and large cells stay single-pass', () => {
   const { frame, palette, marks } = blank()
   frame.fill(1)
   palette.set([255, 255, 255], 4)
+  const touchDocument = { documentElement: { classList: { contains: name => name === 'touch' } } }
   for (const original of [false, true]) {
     created = []
     const small = fakeWebGL2()
     const smallCanvas = screenCanvas({ width: 320, height: 250 }, small.gl)
+    smallCanvas.ownerDocument = touchDocument
     renderer(smallCanvas, 80, 25, '#73ff91', original)(frame, palette, marks)
     assert.equal(created.length, 1)
     const strip = created[0]
@@ -672,11 +674,65 @@ test('small cells add a same-shape brightness pass while letters and large cells
     created = []
     const large = fakeWebGL2()
     const largeCanvas = screenCanvas({ width: 800, height: 575 }, large.gl)
+    largeCanvas.ownerDocument = touchDocument
     renderer(largeCanvas, 80, 25, '#73ff91', original)(frame, palette, marks)
     assert.deepEqual([large.record.uniforms.uTileW, large.record.uniforms.uTileH], [10, 23])
     const largeTexts = created[0].calls.filter(call => call.op === 'fillText')
     assert.equal(largeTexts.length, tiles.length)
   }
+})
+
+test('non-touch small cells get no extra stroke pass and no original colour boost', () => {
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([160, 80, 40], 4)
+  for (const original of [false, true]) {
+    created = []
+    const { gl, record } = fakeWebGL2()
+    const canvas = screenCanvas({ width: 320, height: 250 }, gl)
+    renderer(canvas, 80, 25, '#73ff91', original)(frame, palette, marks)
+    assert.deepEqual([record.uniforms.uTileW, record.uniforms.uTileH], [4, 10])
+    const atlas = created[0]
+    assert.equal(atlas.calls.filter(call => call.op === 'fillText').length, tiles.length)
+    if (original) {
+      const cells = record.uploads.at(-1)
+      assert.ok(cells[0] > 0 && cells[0] < letterStart)
+      assert.equal(cells[1], 0xa05030)
+    }
+  }
+})
+
+test('a touch toggle at the same canvas size repaints the atlas and re-uploads boosted cells', () => {
+  created = []
+  const view = { width: 1600, height: 1200 }
+  const { gl, record } = fakeWebGL2()
+  const canvas = screenCanvas(view, gl)
+  let touch = false
+  canvas.ownerDocument = { documentElement: { classList: { contains: name => touch && name === 'touch' } } }
+  const draw = renderer(canvas, 320, 200, '#f3f3f3', true)
+  const { frame, palette, marks } = blank()
+  frame.fill(1)
+  palette.set([160, 80, 40], 4)
+
+  draw(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [1600, 1200])
+  assert.deepEqual([record.uniforms.uTileW, record.uniforms.uTileH], [5, 6])
+  assert.equal(record.atlases.length, 1)
+  assert.equal(record.uploads.length, 1)
+  assert.equal(created[0].calls.filter(call => call.op === 'fillText').length, tiles.length)
+  const plain = record.uploads[0]
+  assert.ok(plain[0] > 0 && plain[0] < letterStart)
+  assert.equal(plain[1], 0xa05030)
+
+  touch = true
+  draw(frame, palette, marks)
+  assert.deepEqual([canvas.width, canvas.height], [1600, 1200])
+  assert.equal(record.atlases.length, 2)
+  assert.equal(record.uploads.length, 2)
+  assert.equal(created[1].calls.filter(call => call.op === 'fillText').length, tiles.length + glyphCount)
+  const boosted = record.uploads.at(-1)
+  assert.equal(boosted[0], plain[0])
+  assert.equal(boosted[1], 0xc9643c)
 })
 
 test('phone-sized cells give mid, bright and line glyphs meaningful extra alpha', () => {

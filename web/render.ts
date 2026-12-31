@@ -30,8 +30,9 @@ const compensationGain = 1.6
 const dimFloor = .25
 const maxExtraAlpha = .95
 
-// Small glyphs lose antialiased stroke coverage, so they get an extra pass of
-// the same glyph (never a larger shape) until cells reach the 10×23 px default.
+// On touch screens small glyphs lose antialiased stroke coverage, so they get
+// an extra pass of the same glyph (never a larger shape) until cells reach the
+// 10×23 px default. Desktop cells are left uncompensated.
 export function cellCompensation(tileW: number, tileH: number) {
   const glyph = Math.min(tileH, tileW * 1.65)
   return Math.max(0, Math.min(1, (referenceGlyph - glyph) / referenceGlyph))
@@ -47,8 +48,8 @@ export function extraStrokeAlpha(alpha: number, compensation: number, bright: nu
 const originalGammaGain = 1.5
 
 // lift() in ascii.ts already raises non-black palette peaks to ~158/255, but
-// dense cells still look dim because tiny glyphs lose stroke coverage. Lift the
-// peak value further on dense cells, keeping every channel ratio intact.
+// touch screens still look dim because tiny glyphs lose stroke coverage. Lift
+// the peak value further on dense touch cells, keeping channel ratios intact.
 export function originalGamma(compensation: number) {
   return 1 + Math.max(0, Math.min(1, compensation)) * originalGammaGain
 }
@@ -67,12 +68,12 @@ export function originalBoostTable(gamma: number) {
   return table
 }
 
-function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout) {
+function paintAtlas(tileW: number, tileH: number, hue: string, original: boolean, layout: AtlasLayout, touch: boolean) {
   const atlas = document.createElement('canvas')
   atlas.width = layout.width
   atlas.height = layout.height
   const pen = atlas.getContext('2d')!
-  const compensation = cellCompensation(tileW, tileH)
+  const compensation = touch ? cellCompensation(tileW, tileH) : 0
   if (!original) {
     pen.fillStyle = pageBackground
     pen.fillRect(0, 0, atlas.width, atlas.height)
@@ -383,7 +384,8 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
       const box = canvas.parentElement!.getBoundingClientRect()
       const dpr = devicePixelRatio
       const touch = canvas.ownerDocument?.documentElement.classList.contains('touch') ?? false
-      if (!previousBox || touch !== previousTouch || dpr !== previousDpr || box.width !== previousBox.width ||
+      const touchChanged = touch !== previousTouch
+      if (!previousBox || touchChanged || dpr !== previousDpr || box.width !== previousBox.width ||
           box.height !== previousBox.height || box.left !== previousBox.left || box.top !== previousBox.top) {
         const x = alignedAxis(box.left, box.width, dpr)
         const y = alignedAxis(box.top, box.height, dpr)
@@ -399,19 +401,21 @@ export function renderer(canvas: HTMLCanvasElement, columns: number, rows: numbe
           return
         }
         if (original) {
-          const gamma = originalGamma(cellCompensation(w, h))
+          const gamma = originalGamma(touch ? cellCompensation(w, h) : 0)
           if (gamma !== boostGamma) {
             boostGamma = gamma
             boostTable = gamma > 1 ? originalBoostTable(gamma) : undefined
           }
         }
-        if (!previousBox || width !== canvas.width || height !== canvas.height) {
+        // A touch toggle can keep the same picture size but changes the
+        // compensation pass, so the atlas must be repainted and cells re-sent.
+        if (!previousBox || touchChanged || width !== canvas.width || height !== canvas.height) {
           canvas.width = width
           canvas.height = height
           gl.viewport(0, 0, width, height)
           gl.useProgram(gpu.program)
           const layout = atlasLayout(w, h, maxTextureSize)
-          const atlas = paintAtlas(w, h, original ? '#fff' : hue, original, layout)
+          const atlas = paintAtlas(w, h, original ? '#fff' : hue, original, layout, touch)
           gl.activeTexture(gl.TEXTURE0)
           gl.bindTexture(gl.TEXTURE_2D, gpu.texture)
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
